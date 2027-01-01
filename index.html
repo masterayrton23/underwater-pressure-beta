@@ -101,17 +101,17 @@ const STAGES = [
   {
     name: 'Stage 2: Messy Ocean', target: 80, time: 80, rings: 9, push: 0.06, wobble: 0.5,
     posts: [
-      { x: 0.31, amp: 0.05,  speed: 0.02, phase: 0 },
-      { x: 0.69, amp: 0.05,  speed: 0.02, phase: 2 }
+      { x: 0.31, amp: 0,  speed: 0.02, phase: 0 },
+      { x: 0.69, amp: 0,  speed: 0.02, phase: 2 }
     ],
     hazards: { corals: 3, sharks: 1, sharkSpeed: 0.05, dolphins: 1 }
   },
   {
     name: 'Stage 3: Bikini Bottom', target: 120, time: 70, rings: 8, push: 0.08, wobble: 0.7,
     posts: [
-      { x: 0.25, amp: 0.075, speed: 0.03, phase: 0 },
+      { x: 0.25, amp: 0, speed: 0.03, phase: 0 },
       { x: 0.50, amp: 0,     speed: 0,    phase: 0 },
-      { x: 0.75, amp: 0.075, speed: 0.03, phase: 3 }
+      { x: 0.75, amp: 0, speed: 0.03, phase: 3 }
     ],
     hazards: { corals: 4, sharks: 2, sharkSpeed: 0.08, dolphins: 2 }
   }
@@ -124,9 +124,9 @@ const THEMES = {
   bikini:     { top: '#3ec9ff', bottom: '#0a7fc4', ray: '255,255,220', floor: '#f2d28a', floorEdge: '#d9b66a', bubble: 'rgba(255,255,255,0.35)' }
 };
 const STAGE_INFO = [
-  { theme: 'underwater', tagline: 'Clear blue water and coral reefs' },
-  { theme: 'messy',      tagline: 'Murky water full of floating trash' },
-  { theme: 'bikini',     tagline: 'Bright sandy town under the sea' }
+  { theme: 'underwater', level: 0, tagline: 'Clear blue water and coral reefs' },    // Easy
+  { theme: 'messy',      level: 1, tagline: 'Murky water full of floating trash' },  // Normal
+  { theme: 'bikini',     level: 2, tagline: 'Bright sandy town under the sea' }       // Hard
 ];
 
 // Progress is saved in the browser, so players keep their unlocked stages
@@ -142,6 +142,36 @@ function saveProgress() {
 }
 let completed = loadProgress();
 function isUnlocked(i) { return i === 0 || completed[i - 1]; }
+
+// Difficulty for each stage, set in STAGE_INFO. The theme and pole positions never change.
+const DIFFICULTIES = [
+  { name: 'Easy',   targetMul: 0.8,  timeMul: 1.25, ringsAdd: 3,  pushMul: 1.1,  wobbleMul: 0.7, sharkMul: 0.5, sharkSpeedMul: 0.7, coralAdd: -1, dolphinAdd: 1 },
+  { name: 'Normal', targetMul: 1,    timeMul: 1,    ringsAdd: 0,  pushMul: 1,    wobbleMul: 1,   sharkMul: 1,   sharkSpeedMul: 1,   coralAdd: 0,  dolphinAdd: 0 },
+  { name: 'Hard',   targetMul: 1.2,  timeMul: 0.85, ringsAdd: -2, pushMul: 0.95, wobbleMul: 1.3, sharkMul: 1.5, sharkSpeedMul: 1.3, coralAdd: 1,  dolphinAdd: 0 }
+];
+
+function levelName(i) { return DIFFICULTIES[STAGE_INFO[i].level].name; }
+
+function getStageConfig(i) {
+  const base = STAGES[i], d = DIFFICULTIES[STAGE_INFO[i].level], h = base.hazards;
+  return {
+    ...base,
+    target: Math.round(base.target * d.targetMul / 10) * 10,
+    time: Math.round(base.time * d.timeMul),
+    rings: Math.max(3, base.rings + d.ringsAdd),
+    push: base.push * d.pushMul,
+    wobble: base.wobble * d.wobbleMul,
+    hazards: {
+      corals: Math.max(0, h.corals + d.coralAdd),
+      sharks: h.sharks === 0 ? 0 : Math.max(1, Math.round(h.sharks * d.sharkMul)),
+      sharkSpeed: h.sharkSpeed * d.sharkSpeedMul,
+      dolphins: Math.max(0, h.dolphins + d.dolphinAdd)
+    }
+  };
+}
+
+// The current stage with its difficulty applied
+function cur() { return getStageConfig(stageIdx); }
 
 // Volume levels. Index 0 is silent.
 const VOLUME_LEVELS = [0, 0.35, 1];
@@ -375,7 +405,7 @@ function setState(s) {
 }
 
 function computePosts() {
-  posts = STAGES[stageIdx].posts.map(p => ({
+  posts = cur().posts.map(p => ({
     x: (p.x + p.amp * Math.sin(t * p.speed + p.phase)) * W,
     top: H * POST_TOP_FRAC
   }));
@@ -383,8 +413,8 @@ function computePosts() {
 
 // Place the stage's corals, sharks, and dolphins
 function buildHazards() {
-  const cfg = STAGES[stageIdx].hazards;
-  const postFx = STAGES[stageIdx].posts.map(p => p.x);
+  const cfg = cur().hazards;
+  const postFx = cur().posts.map(p => p.x);
 
   // Pick a horizontal spot that isn't directly on a post
   const safeX = () => {
@@ -438,10 +468,10 @@ function updateHazards(dt) {
 
 function startStage() {
   score = 0;
-  timeLeft = STAGES[stageIdx].time;
-  ringsLeft = STAGES[stageIdx].rings;
+  timeLeft = cur().time;
+  ringsLeft = cur().rings;
   rings = [];
-  postStacks = STAGES[stageIdx].posts.map(() => 0);
+  postStacks = cur().posts.map(() => 0);
   buildHazards();
   computePosts();
   setState('playing');
@@ -885,7 +915,7 @@ function update(dt) {
     return;
   }
 
-  const s = STAGES[stageIdx];
+  const s = cur();
   const k = W / 800;
   const S = hazardScale();
 
@@ -1350,7 +1380,7 @@ function drawCheck(x, y) {
 }
 
 function drawStageCard(c) {
-  const s = STAGES[c.index];
+  const s = getStageConfig(c.index);
   const info = STAGE_INFO[c.index];
   const th = THEMES[info.theme];
   const unlocked = isUnlocked(c.index);
@@ -1377,7 +1407,7 @@ function drawStageCard(c) {
   ctx.fillText(info.tagline, c.x + 28, c.y + 60);
   ctx.fillStyle = unlocked ? '#cfeaf7' : 'rgba(207,234,247,0.4)';
   ctx.font = '500 ' + fs(14) + 'px Fredoka, Arial, sans-serif';
-  ctx.fillText('Target ' + s.target + '  ·  ' + s.time + ' s  ·  ' + s.rings + ' rings', c.x + 28, c.y + 82);
+  ctx.fillText('Target ' + s.target + '  ·  ' + s.time + ' s  ·  ' + s.rings + ' rings  ·  ' + levelName(c.index), c.x + 28, c.y + 82);
 
   const ix = c.x + c.w - 36, iy = c.y + c.h / 2;
   if (!unlocked) drawLock(ix, iy);
@@ -1479,18 +1509,21 @@ function drawCredits() {
 
 // The instructions text. Stage numbers are read from STAGES, so they stay correct if you tune the game.
 function getInstructions() {
-  const stageList = STAGES.map((s, i) =>
-    `${s.name}: ${s.target} points in ${s.time} seconds with ${s.rings} rings.`).join(' ');
+  const stageList = STAGES.map((s, i) => {
+    const c = getStageConfig(i);
+    return `${s.name} (${levelName(i)}): ${c.target} points in ${c.time} seconds with ${c.rings} rings.`;
+  }).join(' ');
   return [
     ['Goal', 'Land rings over the posts to reach the target score before time runs out. Then move on to the next stage.'],
     ['Stage select', 'Tap Play Game, then choose a stage. Stage 1 is open from the start. Beat a stage to unlock the next one. Locked stages show a padlock. Use Reset Progress to start over, tapping twice to confirm.'],
+    ['Difficulty', 'Each stage has its own difficulty. Stage 1 is Easy, Stage 2 is Normal, and Stage 3 is Hard. Easy has a lower target, more time, more rings, and fewer hazards. Hard is the opposite. The poles stay in the same place on every stage.'],
     ['Stages', stageList],
-    ['Messy Ocean', 'Murky water with floating trash. Expect more sharks and faster currents.'],
-    ['Bikini Bottom', 'Bright sandy town under the sea with pineapple and rock houses. The busiest stage, with the most sharks and dolphins.'],
+    ['Messy Ocean', 'Murky water with floating trash, more sharks, and faster currents.'],
+    ['Bikini Bottom', 'A sandy town under the sea with pineapple and rock houses. The busiest stage, with the most sharks and dolphins.'],
     ['The pad', 'Left and right move the ring holder along the bottom. Up and down set the throw power, shown by the bar above the holder. Hold a button to keep it pressed.'],
-    ['Throwing', 'Move the holder, set the power, then press THROW. Move left to throw toward the right. You can have several rings in the air at once, with a short pause between throws. Space throws on a computer.'],
+    ['Throwing', 'Move the holder, set the power, then press THROW. Move left to throw toward the right. Several rings can be in the air at once, with a short pause between throws. Space throws on a computer.'],
     ['Steering', 'Once a ring is in the air, the pad pushes it sideways. Tilting your phone also pushes rings. On a computer, use the arrow keys or WASD.'],
-    ['Scoring', `Each ring that drops over a post scores ${POINTS_PER_TOSS} points, shown as a floating +${POINTS_PER_TOSS}. A ring that just misses shows Close!. A ring that lands on a pole stays stacked there. Rings that fly off the top of the screen are lost.`],
+    ['Scoring', `Each ring that drops over a post scores ${POINTS_PER_TOSS} points, shown as a floating +${POINTS_PER_TOSS}. A ring that just misses shows Close! A ring that lands on a pole stays stacked there. Rings that fly off the top of the screen are lost.`],
     ['Underwater hazards', 'Coral bounces rings away. A shark snatches any ring it touches, and that ring is lost. Sharks can\'t snatch a ring as it drops right next to a post. A dolphin boosts rings upward.'],
     ['Losing', 'If time runs out or you run out of rings, tap Tap to retry this stage to try the same stage again.'],
     ['Pause and menu', 'Press Pause (or P) to stop and resume. Press Menu to quit to the main menu, or Escape to go back to the menu.']
@@ -1630,10 +1663,10 @@ function drawGame() {
   }
 
   // HUD
-  const s = STAGES[stageIdx];
+  const s = cur();
   ctx.fillStyle = '#fff';
   ctx.font = '600 ' + fs(22) + 'px Fredoka, Arial, sans-serif';
-  ctx.fillText(s.name, 20, 35);
+  ctx.fillText(s.name + '  (' + levelName(stageIdx) + ')', 20, 35);
   ctx.font = '500 ' + fs(19) + 'px Fredoka, Arial, sans-serif';
   ctx.fillText('Time: ' + Math.ceil(timeLeft), 20, 65);
   ctx.fillText('Target Score: ' + s.target, 20, 90);
