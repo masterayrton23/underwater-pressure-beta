@@ -152,6 +152,10 @@ let state = 'menu';    // menu | credits | instructions | playing | stageClear |
 let stateSince = 0;
 let stageIdx = 0, score = 0, timeLeft = 0, ringsLeft = 0;
 let rings = [];        // rings currently in the air
+let floatTexts = [];   // "+10" and "Close!" popups
+let steerHeld = null;  // 'left' or 'right' while an on-screen steer button is held
+let resetArmedAt = 0;  // time of the first tap on Reset Progress (0 = not armed)
+const RESET_CONFIRM_MS = 3000;
 let lastThrow = 0;
 let flash = 0, t = 0;
 let posts = [];
@@ -468,7 +472,8 @@ function throwRing(tapX) {
     vy: THROW_UP,
     prevY: HOLDER.y,
     cool: 0,
-    bounceCool: 0
+    bounceCool: 0,
+    nearShown: false
   });
   ringsLeft--;
   splash(0.6, 0.2);
@@ -521,7 +526,105 @@ function getBackButton() {
 }
 
 // Screens where the player has finished a stage or run
-const OVERLAY_STATES = ['stageClear', 'timeUp', 'outOfRings', 'win'];
+const OVERLAY_STATES = ['stageClear', 'timeUp', 'outOfRings', 'win', 'paused'];
+
+// Pause button in the bottom-right corner during play
+function getPauseButton() {
+  return {
+    x: W - 122, y: H - 36, w: 110, h: 30, size: 14, label: 'Pause', fill: 'rgba(6,31,46,0.9)',
+    action: () => { setState('paused'); bubble(520, 760, 0.08); }
+  };
+}
+
+// Resume button on the paused screen
+function getResumeButton() {
+  const bw = Math.min(W * 0.7, 300);
+  return {
+    x: W / 2 - bw / 2, y: H * 0.5, w: bw, h: 54, label: 'Resume',
+    action: () => { setState('playing'); bubble(760, 520, 0.08); }
+  };
+}
+
+// On-screen steer buttons for phones without motion sensors. Hold to steer.
+function getSteerButtons() {
+  return [
+    { dir: 'left',  x: 12,     y: H - 110, w: 76, h: 56 },
+    { dir: 'right', x: W - 88, y: H - 110, w: 76, h: 56 }
+  ];
+}
+
+function drawSteerButton(b) {
+  ctx.fillStyle = keys[b.dir] ? 'rgba(142,202,230,0.45)' : 'rgba(6,31,46,0.75)';
+  drawRoundRect(b.x, b.y, b.w, b.h, 14);
+  ctx.fill();
+  ctx.strokeStyle = '#8ecae6';
+  ctx.lineWidth = 2;
+  drawRoundRect(b.x, b.y, b.w, b.h, 14);
+  ctx.stroke();
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  const cx = b.x + b.w / 2, cy = b.y + b.h / 2, s = 14;
+  if (b.dir === 'left') {
+    ctx.moveTo(cx + s / 2, cy - s); ctx.lineTo(cx - s / 2, cy); ctx.lineTo(cx + s / 2, cy + s);
+  } else {
+    ctx.moveTo(cx - s / 2, cy - s); ctx.lineTo(cx + s / 2, cy); ctx.lineTo(cx - s / 2, cy + s);
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+
+// Reset progress: the first tap arms it, and a second tap within 3 seconds confirms
+function isResetArmed() {
+  return resetArmedAt > 0 && performance.now() - resetArmedAt < RESET_CONFIRM_MS;
+}
+
+function getResetButton() {
+  const bw = Math.min(W * 0.7, 300), armed = isResetArmed();
+  return {
+    x: W / 2 - bw / 2, y: H * 0.7, w: bw, h: 44, size: 16,
+    label: armed ? 'Tap again to confirm' : 'Reset Progress',
+    fill: armed ? 'rgba(160,40,40,0.9)' : undefined,
+    action: () => {
+      if (isResetArmed()) {
+        completed = STAGES.map(() => false);
+        saveProgress();
+        resetArmedAt = 0;
+        bubble(300, 80, 0.3);
+      } else {
+        resetArmedAt = performance.now();
+        bubble(420, 300, 0.1);
+      }
+    }
+  };
+}
+
+// Floating popups such as "+10" and "Close!"
+function addFloat(x, y, text, color) {
+  floatTexts.push({ x, y, text, color, life: 60 });
+}
+
+function updateFloats() {
+  floatTexts.forEach(f => { f.y -= 0.8; f.life--; });
+  floatTexts = floatTexts.filter(f => f.life > 0);
+}
+
+function drawFloats() {
+  ctx.textAlign = 'center';
+  floatTexts.forEach(f => {
+    ctx.globalAlpha = Math.max(0, f.life / 60);
+    ctx.fillStyle = f.color;
+    ctx.font = '700 ' + fs(18) + 'px Fredoka, Arial, sans-serif';
+    ctx.fillText(f.text, f.x, f.y);
+  });
+  ctx.globalAlpha = 1;
+  ctx.textAlign = 'left';
+}
+
+// Sharks can't snatch a ring just above a post, so a near-the-post throw isn't lost at the last moment
+function inSafeZone(r) {
+  const k = W / 800;
+  return posts.some(p => Math.abs(r.x - p.x) < 40 * k && r.y > p.top - 60 && r.y < p.top + 10);
+}
 
 // Small Menu button in the bottom-left corner during play
 function getGameMenuButton() {
@@ -543,6 +646,7 @@ function getOverlayMenuButton() {
 
 function handlePointer(x, y) {
   if (state === 'stageSelect') {
+    if (inRect(getResetButton(), x, y)) { getResetButton().action(); return; }
     for (const c of getStageCards()) {
       if (inRect(c, x, y)) { selectStage(c.index); return; }
     }
@@ -550,6 +654,8 @@ function handlePointer(x, y) {
     if (inRect(back, x, y)) back.action();
     return;
   }
+  if (state === 'paused' && inRect(getResumeButton(), x, y)) { getResumeButton().action(); return; }
+  if (state === 'playing' && inRect(getPauseButton(), x, y)) { getPauseButton().action(); return; }
   // The menu buttons are checked first, so tapping them doesn't also throw a ring
   if (state === 'playing' && inRect(getGameMenuButton(), x, y)) {
     getGameMenuButton().action();
@@ -578,6 +684,15 @@ canvas.addEventListener('pointerdown', e => {
   ensureAudio();
   requestMotionPermission();
   const p = getPos(e);
+  if (state === 'playing') {
+    const btn = getSteerButtons().find(b => inRect(b, p.x, p.y));
+    if (btn) {
+      steerHeld = btn.dir;
+      keys[btn.dir] = true;
+      canvas.setPointerCapture(e.pointerId);
+      return;
+    }
+  }
   if (state === 'credits' || state === 'instructions') {
     // Start a possible drag. A short tap is handled on pointerup.
     dragInfo = { startY: p.y, startScroll: scrollY, moved: false };
@@ -595,6 +710,7 @@ canvas.addEventListener('pointermove', e => {
 });
 
 canvas.addEventListener('pointerup', e => {
+  if (steerHeld) { keys[steerHeld] = false; steerHeld = null; }
   if (!dragInfo) return;
   const p = getPos(e);
   const wasTap = !dragInfo.moved;
@@ -602,7 +718,7 @@ canvas.addEventListener('pointerup', e => {
   if (wasTap) handlePointer(p.x, p.y);
 });
 
-canvas.addEventListener('pointercancel', () => { dragInfo = null; });
+canvas.addEventListener('pointercancel', () => { dragInfo = null; if (steerHeld) { keys[steerHeld] = false; steerHeld = null; } });
 
 // Mouse wheel scrolling on computers
 canvas.addEventListener('wheel', e => {
@@ -618,6 +734,10 @@ window.addEventListener('keydown', e => {
       ['ArrowUp', 'ArrowDown', 'w', 's'].includes(e.key)) {
     scrollBy(e.key === 'ArrowDown' || e.key === 's' ? 60 : -60);
   }
+  if (e.key === 'p' || e.key === 'P') {
+    if (state === 'playing') setState('paused');
+    else if (state === 'paused') setState('playing');
+  }
   if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = true;
   if (e.key === 'ArrowRight' || e.key === 'd') keys.right = true;
   if (e.key === 'ArrowUp' || e.key === 'w') keys.up = true;
@@ -627,6 +747,7 @@ window.addEventListener('keydown', e => {
     e.preventDefault();
     if (state === 'menu') getMenuButtons()[0].action();
     else if (state === 'credits' || state === 'instructions') setState('menu');
+    else if (state === 'paused') setState('playing');
     else handleAction(HOLDER.x);
   }
 });
@@ -672,6 +793,7 @@ function update(dt) {
     if (f.fx > 1.08 || f.fx < -0.08) Object.assign(f, makeFish(false));
   });
 
+  updateFloats();
   updateHazards(dt);
   computePosts();
   trash.forEach(tr => {
@@ -683,7 +805,7 @@ function update(dt) {
   // Audio levels: music plays on menus and between stages and fades out during play.
   // The water hiss runs all the time.
   const level = VOLUME_LEVELS[volumeIdx];
-  const musicTarget = (state === 'playing' || musicMuted) ? 0 : MUSIC_BASE * level;
+  const musicTarget = (state === 'playing' || state === 'paused' || musicMuted) ? 0 : MUSIC_BASE * level;
   musicCur += (musicTarget - musicCur) * 0.05;
   music.volume = Math.max(0, Math.min(1, musicCur));
   if (ambGain) ambGain.gain.value = level * AMBIENCE_BASE * (state === 'playing' ? 1 : 0.6);
@@ -733,18 +855,24 @@ function update(dt) {
     r.x += r.vx;
     r.y += r.vy;
 
-    // Score: ring drops over a post
+    // Score: ring drops over a post. A near miss shows "Close!".
     const catchRange = 12 * k;
     let scored = false;
+    let scoredPost = null;
     for (const p of posts) {
-      if (r.prevY < p.top && r.y >= p.top && r.vy > 0 && Math.abs(r.x - p.x) < catchRange) {
-        scored = true;
-        break;
+      if (r.prevY < p.top && r.y >= p.top && r.vy > 0) {
+        const dx = Math.abs(r.x - p.x);
+        if (dx < catchRange) { scored = true; scoredPost = p; break; }
+        if (dx < 34 * k && !r.nearShown) {
+          r.nearShown = true;
+          addFloat(p.x, p.top - 24, 'Close!', '#ffd166');
+        }
       }
     }
     if (scored) {
       rings.splice(i, 1);
       score += POINTS_PER_TOSS;
+      addFloat(scoredPost.x, scoredPost.top - 24, '+' + POINTS_PER_TOSS, '#7CFC9A');
       flash = 20;
       splash(0.7, 0.3);
       bubble(500, 1200, 0.2);
@@ -792,7 +920,7 @@ function update(dt) {
     // Sharks: the ring is snatched and lost
     for (const sh of hazards.sharks) {
       const sx = sh.fx * W, sy = sh.fy * H;
-      if (Math.hypot(r.x - sx, r.y - sy) < SHARK_R * S) {
+      if (!inSafeZone(r) && Math.hypot(r.x - sx, r.y - sy) < SHARK_R * S) {
         rings.splice(i, 1);
         splash(1.2, 0.5);
         bubble(120, 60, 0.4);
@@ -1120,8 +1248,8 @@ function drawBackground() {
 
 // ---------- Stage select ----------
 function getStageCards() {
-  const cw = Math.min(W * 0.86, 460), ch = 100, x = W / 2 - cw / 2;
-  return STAGES.map((s, i) => ({ x, y: H * 0.2 + i * (ch + 18), w: cw, h: ch, index: i }));
+  const cw = Math.min(W * 0.86, 460), ch = 92, x = W / 2 - cw / 2;
+  return STAGES.map((s, i) => ({ x, y: H * 0.18 + i * (ch + 12), w: cw, h: ch, index: i }));
 }
 
 function drawLock(x, y) {
@@ -1190,6 +1318,7 @@ function drawStageSelect() {
   ctx.fillText('Choose a Stage', W / 2, H * 0.12);
   getStageCards().forEach(drawStageCard);
   ctx.textAlign = 'left';
+  drawButton(getResetButton());
   drawButton(getBackButton());
 }
 
@@ -1281,16 +1410,16 @@ function getInstructions() {
     `${s.name}: ${s.target} points in ${s.time} seconds with ${s.rings} rings.`).join(' ');
   return [
     ['Goal', 'Land rings over the posts to reach the target score before time runs out. Then move on to the next stage.'],
-    ['Stage select', 'Tap Play Game, then choose a stage. Stage 1 is open from the start. Beat a stage to unlock the next one. Locked stages show a padlock.'],
+    ['Stage select', 'Tap Play Game, then choose a stage. Stage 1 is open from the start. Beat a stage to unlock the next one. Locked stages show a padlock. Use Reset Progress to start over, tapping twice to confirm.'],
     ['Stages', stageList],
     ['Messy Ocean', 'Murky water with floating trash. Expect more sharks and faster currents.'],
     ['Bikini Bottom', 'Bright sandy town under the sea with pineapple and rock houses. The busiest stage, with the most sharks and dolphins.'],
     ['Throwing', 'Tap where you want the ring to go. You can throw again after a short pause.'],
-    ['Steering', 'Tilt or move your phone to push rings. Tilt forward to lift them. On a computer, use the arrow keys or WASD.'],
+    ['Steering', 'Tilt or move your phone to push rings. Tilt forward to lift them. Without motion sensors, hold the left or right arrow button on screen. On a computer, use the arrow keys or WASD.'],
     ['Scoring', `Each ring that drops over a post scores ${POINTS_PER_TOSS} points.`],
     ['Underwater hazards', 'Coral bounces rings away. A shark snatches any ring it touches, and that ring is lost. A dolphin boosts rings upward.'],
     ['Losing', 'If time runs out or you run out of rings, tap Tap to retry this stage to try the same stage again.'],
-    ['Menu', 'Press Menu during play, or press Escape, to return to the main menu.']
+    ['Menu', 'Press Pause (or P) to stop and resume. Press Menu to quit to the main menu, or Escape to go back to the menu.']
   ];
 }
 
@@ -1396,6 +1525,7 @@ function drawGame() {
 
   // Rings in the air
   rings.forEach(r => drawRing(r.x, r.y, '#ff9f1c'));
+  drawFloats();
 
   // Rings left to throw, shown in the top-right corner
   for (let i = 0; i < Math.min(ringsLeft, 10); i++) {
@@ -1417,7 +1547,11 @@ function drawGame() {
   ctx.fillText('Score: ' + score, 20, 115);
   ctx.fillText('Rings left: ' + ringsLeft, 20, 140);
 
-  if (state === 'playing') drawButton(getGameMenuButton());
+  if (state === 'playing') {
+    drawButton(getGameMenuButton());
+    drawButton(getPauseButton());
+    getSteerButtons().forEach(drawSteerButton);
+  }
 
   if (state === 'playing' && rings.length === 0) {
     ctx.font = '500 ' + fs(17) + 'px Fredoka, Arial, sans-serif';
@@ -1433,8 +1567,11 @@ function drawGame() {
     drawOverlay([['Out of rings!', 44], ['Score ' + score + ' of ' + s.target, 22], ['Tap to retry this stage', 22]]);
   } else if (state === 'win') {
     drawOverlay([['You beat all stages!', 40], ['Tap to choose a stage', 22]]);
+  } else if (state === 'paused') {
+    drawOverlay([['Paused', 44]]);
   }
 
+  if (state === 'paused') drawButton(getResumeButton());
   if (OVERLAY_STATES.includes(state)) drawButton(getOverlayMenuButton());
 }
 
