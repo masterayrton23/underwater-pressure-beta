@@ -1223,16 +1223,20 @@ function drawCredits() {
 
 // The instructions text. Stage numbers are read from STAGES, so they stay correct if you tune the game.
 function getInstructions() {
-  const stageLines = STAGES.map((s, i) =>
-    `Stage ${i + 1}: ${s.target} points in ${s.time} seconds with ${s.rings} rings.`).join(' ');
+  const stageList = STAGES.map((s, i) =>
+    `${s.name}: ${s.target} points in ${s.time} seconds with ${s.rings} rings.`).join(' ');
   return [
-    ['Goal', 'Land rings over the posts to reach the target score before time runs out.'],
+    ['Goal', 'Land rings over the posts to reach the target score before time runs out. Then move on to the next stage.'],
+    ['Stage select', 'Tap Play Game, then choose a stage. Stage 1 is open from the start. Beat a stage to unlock the next one. Locked stages show a padlock.'],
+    ['Stages', stageList],
+    ['Messy Ocean', 'Murky water with floating trash. Expect more sharks and faster currents.'],
+    ['Bikini Bottom', 'Bright sandy town under the sea with pineapple and rock houses. The busiest stage, with the most sharks and dolphins.'],
     ['Throwing', 'Tap where you want the ring to go. You can throw again after a short pause.'],
     ['Steering', 'Tilt or move your phone to push rings. Tilt forward to lift them. On a computer, use the arrow keys or WASD.'],
     ['Scoring', `Each ring that drops over a post scores ${POINTS_PER_TOSS} points.`],
-    ['Passing a stage', 'Reach the target score before time runs out and before you run out of rings. Beat a stage to unlock the next one. ' + stageLines],
-    ['Underwater hazards', 'Coral bounces rings away. A shark snatches any ring it touches. A dolphin boosts rings upward. Later stages add more hazards and faster sharks.'],
-    ['Tip', 'Watch the sharks before you throw, and use a dolphin to get a ring higher.']
+    ['Underwater hazards', 'Coral bounces rings away. A shark snatches any ring it touches, and that ring is lost. A dolphin boosts rings upward.'],
+    ['Losing', 'If time runs out or you run out of rings, tap Tap to retry this stage to try the same stage again.'],
+    ['Menu', 'Press Menu during play, or press Escape, to return to the main menu.']
   ];
 }
 
