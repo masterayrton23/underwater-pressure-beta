@@ -4,6 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Underwater Pressure (Beta)</title>
+  <meta name="description" content="Underwater Pressure: a 2D ring toss game with three stages, sharks, dolphins, and coral. Play in your browser.">
+  <meta property="og:title" content="Underwater Pressure (Beta)">
+  <meta property="og:description" content="Toss rings onto the poles through three underwater stages.">
+  <meta property="og:image" content="https://underwater-pressure-beta.vercel.app/logo.png">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐟</text></svg>">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&display=swap" rel="stylesheet">
@@ -38,6 +44,7 @@
 <script>
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
+const DPR = Math.min(window.devicePixelRatio || 1, 2);   // sharper drawing on high-density screens
 
 // The game is designed around a height of 600. The width changes to match
 // each screen's shape, so phones in portrait and wide monitors both fill the screen.
@@ -177,6 +184,19 @@ function cur() { return getStageConfig(stageIdx); }
 const VOLUME_LEVELS = [0, 0.35, 1];
 const VOLUME_NAMES = ['Off', 'Low', 'High'];
 let volumeIdx = 1;
+
+function loadSettings() {
+  try {
+    const s = JSON.parse(localStorage.getItem('up_settings'));
+    if (s) {
+      if (typeof s.volumeIdx === 'number') volumeIdx = s.volumeIdx;
+      if (typeof s.musicMuted === 'boolean') musicMuted = s.musicMuted;
+    }
+  } catch (e) { /* ignore */ }
+}
+function saveSettings() {
+  try { localStorage.setItem('up_settings', JSON.stringify({ volumeIdx, musicMuted })); } catch (e) { /* ignore */ }
+}
 
 // ---------- State ----------
 let state = 'menu';    // menu | credits | instructions | playing | stageClear | timeUp | outOfRings | win
@@ -383,8 +403,8 @@ function resize() {
   const aspect = window.innerWidth / window.innerHeight;
   H = BASE_H;
   W = Math.max(240, Math.round(BASE_H * aspect));
-  canvas.width = W;
-  canvas.height = H;
+  canvas.width = Math.round(W * DPR);
+  canvas.height = Math.round(H * DPR);
   HOLDER.x = W / 2;
   HOLDER.y = H - 60;
 }
@@ -559,9 +579,9 @@ function getMenuButtons() {
     { label: 'How to Play', action: () => { bubble(520, 760, 0.08); setState('instructions'); } },
     { label: 'Credits', action: () => { bubble(520, 760, 0.08); setState('credits'); } },
     { label: 'Volume: ' + VOLUME_NAMES[volumeIdx],
-      action: () => { volumeIdx = (volumeIdx + 1) % VOLUME_LEVELS.length; bubble(520, 760, 0.08); } },
+      action: () => { volumeIdx = (volumeIdx + 1) % VOLUME_LEVELS.length; saveSettings(); bubble(520, 760, 0.08); } },
     { label: musicMuted ? 'Music: Off' : 'Music: On',
-      action: () => { musicMuted = !musicMuted; bubble(520, 760, 0.08); } }
+      action: () => { musicMuted = !musicMuted; saveSettings(); bubble(520, 760, 0.08); } }
   ];
   return items.map((b, i) => ({ x, y: H * 0.43 + i * 62, w: bw, h: bh, label: b.label, action: b.action }));
 }
@@ -864,6 +884,10 @@ window.addEventListener('devicemotion', e => {
   if (!a || a.x == null) return;
   accelX = Math.max(-15, Math.min(15, a.x));
   accelY = Math.max(-15, Math.min(15, a.y));
+});
+
+window.addEventListener('visibilitychange', () => {
+  if (document.hidden && state === 'playing') setState('paused');
 });
 
 window.addEventListener('resize', resize);
@@ -1717,10 +1741,12 @@ function loop(now) {
   const dt = Math.min((now - lastFrame) / 1000, 0.1);
   lastFrame = now;
   update(dt);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   draw();
   requestAnimationFrame(loop);
 }
 
+loadSettings();
 resize();
 buildHazards();
 computePosts();
