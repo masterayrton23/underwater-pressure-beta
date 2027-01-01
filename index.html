@@ -1485,6 +1485,24 @@ function drawStageSelect() {
   drawButton(getBackButton());
 }
 
+// Shown after the last stage is passed
+function drawWinScreen() {
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffd166';
+  ctx.font = '700 ' + fs(42) + 'px Fredoka, Arial, sans-serif';
+  ctx.fillText('Congratulations!', W / 2, H * 0.26);
+  ctx.fillStyle = '#fff';
+  ctx.font = '600 ' + fs(22) + 'px Fredoka, Arial, sans-serif';
+  ctx.fillText("You've passed all stages.", W / 2, H * 0.26 + fs(42) * 1.3);
+  ctx.fillText('You are the hero of', W / 2, H * 0.26 + fs(42) * 2.3);
+  ctx.fillText('Underwater Pressure!!', W / 2, H * 0.26 + fs(42) * 3.1);
+  ctx.font = '500 ' + fs(18) + 'px Fredoka, Arial, sans-serif';
+  ctx.fillText('Tap to choose a stage', W / 2, H * 0.26 + fs(42) * 4.0);
+  ctx.textAlign = 'left';
+}
+
 function drawMenu() {
   // Logo at the top. If it hasn't loaded yet, show the title as text instead.
   const lw = Math.min(W * 0.86, 620);
@@ -1754,7 +1772,7 @@ function drawGame() {
   } else if (state === 'outOfRings') {
     drawOverlay([['Out of rings!', 44], ['Score ' + score + ' of ' + s.target, 22], ['Tap to retry this stage', 22]]);
   } else if (state === 'win') {
-    drawOverlay([['You beat all stages!', 40], ['Tap to choose a stage', 22]]);
+    drawWinScreen();
   } else if (state === 'paused') {
     drawOverlay([['Paused', 44]]);
   }
