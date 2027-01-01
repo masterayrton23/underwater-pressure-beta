@@ -2,21 +2,25 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Underwater Pressure (Beta)</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&display=swap" rel="stylesheet">
-  <title>Underwater Pressure (Beta)</title>
   <style>
     * { box-sizing: border-box; }
     html, body {
-      margin: 0; height: 100%; overflow: hidden;
+      margin: 0; width: 100%; height: 100%; overflow: hidden;
       background: #061f2e; font-family: 'Fredoka', Arial, sans-serif;
+      overscroll-behavior: none;
     }
-    body { display: flex; justify-content: center; align-items: center; }
+    /* The canvas fills the whole screen. Its drawing size is set in resize(),
+       so the game is never stretched or squashed. */
     canvas {
+      position: fixed; top: 0; left: 0;
+      width: 100%; height: 100%;
       display: block; touch-action: none;
-      width: min(100vw, calc(100vh * 4 / 3)); height: auto;
+      -webkit-user-select: none; user-select: none;
     }
     .badge {
       position: fixed; top: 10px; right: 10px;
@@ -28,78 +32,187 @@
   </style>
 </head>
 <body>
-<canvas id="game" width="800" height="600"></canvas>
+<canvas id="game"></canvas>
 <div class="badge">BETA</div>
 
 <script>
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
-const W = canvas.width, H = canvas.height;
+
+// The game is designed around a height of 600. The width changes to match
+// each screen's shape, so phones in portrait and wide monitors both fill the screen.
+const BASE_H = 600;
+let W = 800, H = 600;
 
 // ---------- Tuning (change these numbers to adjust the game) ----------
 const HOLDER = { x: 400, y: 540 };
 const RING_R = 20;
 const GRAVITY = 0.25;
 const THROW_UP = -13;          // upward speed on every throw
+const THROW_COOLDOWN = 350;    // milliseconds between throws
 const POINTS_PER_TOSS = 10;
-const FLOOR_Y = H - 40;
-const POST_TOP = 250;
+const POST_TOP_FRAC = 0.42;    // post tops sit at 42% of the screen height
+const FLOOR_H = 40;
 
-// Three beta stages. push = how strongly the water moves the ring.
-// Posts with amp > 0 drift side to side.
+const CORAL_R = 26;            // base size of a hazard coral
+const SHARK_R = 40;            // base size of a shark (collision radius)
+const DOLPHIN_R = 34;          // base size of a dolphin (collision radius)
+const DOLPHIN_PERIOD = 7;      // seconds for a dolphin to cross the screen
+
+// Credits shown on the Credits screen. Replace the bracketed parts with your names.
+const CREDITS = [
+  ['Underwater Pressure', 28],
+  ['Original 2014 capstone project', 18],
+  ['Created by [Your Name]', 18],
+  ['Team: [Team Member Names]', 18],
+  ['Beta rebuild in HTML5 and JavaScript', 16],
+  ['Font: Fredoka (Google Fonts)', 16],
+  ['Thank you for playing!', 20]
+];
+
+// Stage settings:
+//  rings: how many rings the player gets
+//  push: how strongly the water moves the ring
+//  wobble: strength of the slow current
+//  posts: target posts. x = position as a fraction of width, amp = sideways drift
+//  hazards: corals (bounce rings away), sharks (snatch rings), dolphins (boost rings)
 const STAGES = [
   {
-    name: 'Stage 1: Underwater World', target: 50, time: 90, push: 0.04, wobble: 0.3,
+    name: 'Stage 1: Underwater World', target: 50, time: 90, rings: 10, push: 0.04, wobble: 0.3,
     posts: [
-      { baseX: 280, amp: 0,  speed: 0,    phase: 0 },
-      { baseX: 520, amp: 0,  speed: 0,    phase: 0 }
-    ]
+      { x: 0.35, amp: 0,     speed: 0,    phase: 0 },
+      { x: 0.65, amp: 0,     speed: 0,    phase: 0 }
+    ],
+    hazards: { corals: 2, sharks: 0, sharkSpeed: 0,    dolphins: 1 }
   },
   {
-    name: 'Stage 2: Deep Current', target: 80, time: 80, push: 0.06, wobble: 0.5,
+    name: 'Stage 2: Deep Current', target: 80, time: 80, rings: 9, push: 0.06, wobble: 0.5,
     posts: [
-      { baseX: 250, amp: 40, speed: 0.02, phase: 0 },
-      { baseX: 550, amp: 40, speed: 0.02, phase: 2 }
-    ]
+      { x: 0.31, amp: 0.05,  speed: 0.02, phase: 0 },
+      { x: 0.69, amp: 0.05,  speed: 0.02, phase: 2 }
+    ],
+    hazards: { corals: 3, sharks: 1, sharkSpeed: 0.05, dolphins: 1 }
   },
   {
-    name: 'Stage 3: Pressure Zone', target: 120, time: 70, push: 0.08, wobble: 0.7,
+    name: 'Stage 3: Pressure Zone', target: 120, time: 70, rings: 8, push: 0.08, wobble: 0.7,
     posts: [
-      { baseX: 200, amp: 60, speed: 0.03, phase: 0 },
-      { baseX: 400, amp: 0,  speed: 0,    phase: 0 },
-      { baseX: 600, amp: 60, speed: 0.03, phase: 3 }
-    ]
+      { x: 0.25, amp: 0.075, speed: 0.03, phase: 0 },
+      { x: 0.50, amp: 0,     speed: 0,    phase: 0 },
+      { x: 0.75, amp: 0.075, speed: 0.03, phase: 3 }
+    ],
+    hazards: { corals: 4, sharks: 2, sharkSpeed: 0.08, dolphins: 2 }
   }
 ];
 
+// Volume levels. Index 0 is silent.
+const VOLUME_LEVELS = [0, 0.35, 1];
+const VOLUME_NAMES = ['Off', 'Low', 'High'];
+let volumeIdx = 1;
+
 // ---------- State ----------
-let state = 'title';           // title | playing | stageClear | timeUp | win
+let state = 'menu';    // menu | credits | playing | stageClear | timeUp | outOfRings | win
 let stateSince = 0;
-let stageIdx = 0, score = 0, timeLeft = 0;
-let ring, prevY = 0, flash = 0, t = 0;
+let stageIdx = 0, score = 0, timeLeft = 0, ringsLeft = 0;
+let rings = [];        // rings currently in the air
+let lastThrow = 0;
+let flash = 0, t = 0;
 let posts = [];
+let hazards = { corals: [], sharks: [], dolphins: [] };
 let lastFrame = performance.now();
+
+// ---------- Input state ----------
+const keys = { left: false, right: false, up: false, down: false };
+let gyroOn = false, gyroAsked = false;
+let tiltX = 0, tiltY = 0;       // phone tilt, -1 to 1 on each axis
+let accelX = 0, accelY = 0;     // quick phone movement, from the motion sensor
+let baseBeta = null, baseGamma = null;  // starting position, set when the game starts
+
+// ---------- Underwater scenery (background only) ----------
+function makeFish(anywhere) {
+  const dir = Math.random() < 0.5 ? 1 : -1;
+  return {
+    fx: anywhere ? Math.random() : (dir > 0 ? -0.05 : 1.05),
+    fy: 0.1 + Math.random() * 0.5,
+    dir,
+    speed: 0.0006 + Math.random() * 0.0012,
+    size: 10 + Math.random() * 12,
+    color: ['#ffb703', '#fb8500', '#8ecae6', '#ff5d8f'][Math.floor(Math.random() * 4)]
+  };
+}
 
 const bubbles = [];
 for (let i = 0; i < 30; i++) {
-  bubbles.push({ x: Math.random() * W, y: Math.random() * H,
+  bubbles.push({ fx: Math.random(), y: Math.random() * BASE_H,
                  r: 2 + Math.random() * 4, s: 0.3 + Math.random() * 0.8 });
 }
 
-// Input from keyboard and tilt
-const keys = { left: false, right: false };
-let gyroOn = false, tilt = 0, gyroAsked = false;
+const rays = [];
+for (let i = 0; i < 5; i++) {
+  rays.push({ fx: 0.1 + i * 0.2 + Math.random() * 0.05, w: 0.03 + Math.random() * 0.03, phase: Math.random() * 6 });
+}
+
+const seaweeds = [];
+for (let i = 0; i < 9; i++) {
+  seaweeds.push({
+    fx: (i + 0.5) / 9 + (Math.random() - 0.5) * 0.04,
+    h: 0.12 + Math.random() * 0.12,
+    phase: Math.random() * 6,
+    shade: i % 2 ? '#2e8b57' : '#1f7a4d'
+  });
+}
+
+const decorCorals = [];
+const coralColors = ['#ff6f91', '#ff9671', '#ffc75f', '#c792ea', '#ff8fab'];
+for (let i = 0; i < 7; i++) {
+  decorCorals.push({ fx: 0.04 + i * 0.15 + Math.random() * 0.05, r: 12 + Math.random() * 10,
+                     color: coralColors[i % coralColors.length] });
+}
+
+const fishes = [];
+for (let i = 0; i < 6; i++) fishes.push(makeFish(true));
+
+// ---------- Helpers ----------
+// Scale text down on narrow screens so it still fits
+function fs(size) {
+  return Math.round(size * Math.max(0.6, Math.min(1, W / 560)));
+}
+
+// Scale hazards so they look right on both phones and monitors
+function hazardScale() {
+  return Math.max(0.6, Math.min(1.2, W / 800));
+}
+
+// Where a dolphin is right now. It arcs across the screen, left to right.
+function dolphinPos(d) {
+  return {
+    x: d.p * (W + 120) - 60,
+    y: H * 0.7 - Math.sin(d.p * Math.PI) * H * 0.38
+  };
+}
+
+// ---------- Screen sizing ----------
+function resize() {
+  const aspect = window.innerWidth / window.innerHeight;
+  H = BASE_H;
+  W = Math.max(240, Math.round(BASE_H * aspect));
+  canvas.width = W;
+  canvas.height = H;
+  HOLDER.x = W / 2;
+  HOLDER.y = H - 60;
+}
 
 // ---------- Sound (generated in the browser, no files needed) ----------
 let audioCtx = null;
 function beep(freq, dur, type = 'sine') {
+  const level = VOLUME_LEVELS[volumeIdx];
+  if (level <= 0) return;
   try {
     audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
     const o = audioCtx.createOscillator();
     const g = audioCtx.createGain();
     o.type = type;
     o.frequency.value = freq;
-    g.gain.setValueAtTime(0.15, audioCtx.currentTime);
+    g.gain.setValueAtTime(0.15 * level, audioCtx.currentTime);
     g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
     o.connect(g);
     g.connect(audioCtx.destination);
@@ -111,26 +224,95 @@ function beep(freq, dur, type = 'sine') {
 // ---------- Setup helpers ----------
 function setState(s) { state = s; stateSince = performance.now(); }
 
-function resetRing() {
-  ring = { x: HOLDER.x, y: HOLDER.y, vx: 0, vy: 0, active: false };
-  prevY = HOLDER.y;
+function computePosts() {
+  posts = STAGES[stageIdx].posts.map(p => ({
+    x: (p.x + p.amp * Math.sin(t * p.speed + p.phase)) * W,
+    top: H * POST_TOP_FRAC
+  }));
 }
 
-function buildPosts() {
-  posts = STAGES[stageIdx].posts.map(p => ({ ...p, x: p.baseX, top: POST_TOP }));
+// Place the stage's corals, sharks, and dolphins
+function buildHazards() {
+  const cfg = STAGES[stageIdx].hazards;
+  const postFx = STAGES[stageIdx].posts.map(p => p.x);
+
+  // Pick a horizontal spot that isn't directly on a post
+  const safeX = () => {
+    for (let i = 0; i < 30; i++) {
+      const fx = 0.08 + Math.random() * 0.84;
+      if (postFx.every(px => Math.abs(fx - px) > 0.1)) return fx;
+    }
+    return 0.5;
+  };
+
+  hazards.corals = [];
+  for (let i = 0; i < cfg.corals; i++) {
+    hazards.corals.push({
+      fx: safeX(),
+      fy: 0.32 + Math.random() * 0.3,
+      r: CORAL_R * (0.8 + Math.random() * 0.4)
+    });
+  }
+
+  hazards.sharks = [];
+  for (let i = 0; i < cfg.sharks; i++) {
+    const dir = i % 2 ? -1 : 1;
+    hazards.sharks.push({
+      fx: dir > 0 ? -0.1 : 1.1,
+      fy: 0.25 + Math.random() * 0.2,
+      dir,
+      speed: cfg.sharkSpeed * (0.8 + Math.random() * 0.4)
+    });
+  }
+
+  hazards.dolphins = [];
+  for (let i = 0; i < cfg.dolphins; i++) {
+    hazards.dolphins.push({ p: i / Math.max(1, cfg.dolphins) });
+  }
+}
+
+// Move sharks and dolphins. Runs every frame so the background stays alive.
+function updateHazards(dt) {
+  hazards.sharks.forEach(sh => {
+    sh.fx += sh.dir * sh.speed * dt;
+    if (sh.fx > 1.15 || sh.fx < -0.15) {
+      sh.fx = sh.dir > 0 ? -0.1 : 1.1;
+      sh.fy = 0.25 + Math.random() * 0.2;
+    }
+  });
+  hazards.dolphins.forEach(d => {
+    d.p += dt / DOLPHIN_PERIOD;
+    if (d.p > 1) d.p -= 1;
+  });
 }
 
 function startStage() {
   score = 0;
   timeLeft = STAGES[stageIdx].time;
-  buildPosts();
-  resetRing();
+  ringsLeft = STAGES[stageIdx].rings;
+  rings = [];
+  buildHazards();
+  computePosts();
   setState('playing');
 }
 
-function startGame() { stageIdx = 0; startStage(); }
+function startGame() {
+  stageIdx = 0;
+  // Treat the phone's position at the start of a game as level
+  baseBeta = null; baseGamma = null;
+  startStage();
+}
 
 function nextStage() { stageIdx++; startStage(); }
+
+function requestMotionPermission() {
+  // iOS needs permission for tilt and motion, requested from a user tap
+  if (gyroAsked) return;
+  gyroAsked = true;
+  [window.DeviceOrientationEvent, window.DeviceMotionEvent].forEach(ev => {
+    if (ev && typeof ev.requestPermission === 'function') ev.requestPermission().catch(() => {});
+  });
+}
 
 // ---------- Input ----------
 function getPos(e) {
@@ -141,20 +323,31 @@ function getPos(e) {
   };
 }
 
+function inRect(r, x, y) {
+  return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+}
+
 function throwRing(tapX) {
-  if (state !== 'playing' || ring.active) return;
-  ring.active = true;
-  // The ring lands roughly where you tapped
-  ring.vx = (tapX - HOLDER.x) / 70;
-  ring.vy = THROW_UP;
-  prevY = ring.y;
+  if (state !== 'playing' || ringsLeft <= 0) return;
+  const now = performance.now();
+  if (now - lastThrow < THROW_COOLDOWN) return;
+  lastThrow = now;
+  // Aim scales with screen width, so the throw feels the same on every device
+  const k = W / 800;
+  rings.push({
+    x: HOLDER.x, y: HOLDER.y,
+    vx: (tapX - HOLDER.x) / (70 * k),
+    vy: THROW_UP,
+    prevY: HOLDER.y,
+    cool: 0
+  });
+  ringsLeft--;
   beep(300, 0.08, 'triangle');
 }
 
 // Taps on overlay screens are ignored briefly so players don't skip past them
 function handleAction(tapX) {
-  if (state === 'title') { startGame(); return; }
-  if (state === 'stageClear' || state === 'timeUp' || state === 'win') {
+  if (state === 'stageClear' || state === 'timeUp' || state === 'outOfRings' || state === 'win') {
     if (performance.now() - stateSince < 800) return;
     if (state === 'stageClear') nextStage();
     else startGame();
@@ -163,36 +356,90 @@ function handleAction(tapX) {
   throwRing(tapX);
 }
 
+// Menu and credits buttons
+function getMenuButtons() {
+  const bw = Math.min(W * 0.7, 300), bh = 54, x = W / 2 - bw / 2;
+  return [
+    { label: 'Play Game', y: H * 0.45,
+      action: () => { beep(520, 0.06, 'triangle'); startGame(); } },
+    { label: 'How to Play', y: H * 0.45 + 74,
+      action: () => { beep(520, 0.06, 'triangle'); setState('instructions'); } },
+    { label: 'Credits', y: H * 0.45 + 148,
+      action: () => { beep(520, 0.06, 'triangle'); setState('credits'); } },
+    { label: 'Volume: ' + VOLUME_NAMES[volumeIdx], y: H * 0.45 + 222,
+      action: () => { volumeIdx = (volumeIdx + 1) % VOLUME_LEVELS.length; beep(520, 0.06, 'triangle'); } }
+  ].map(b => ({ x, y: b.y, w: bw, h: bh, label: b.label, action: b.action }));
+}
+
+function getBackButton() {
+  const bw = Math.min(W * 0.7, 300);
+  return {
+    x: W / 2 - bw / 2, y: H * 0.86, w: bw, h: 54, label: 'Back',
+    action: () => setState('menu')
+  };
+}
+
+function handlePointer(x, y) {
+  if (state === 'menu') {
+    for (const b of getMenuButtons()) {
+      if (inRect(b, x, y)) { b.action(); return; }
+    }
+    return;
+  }
+  if (state === 'credits' || state === 'instructions') {
+    const b = getBackButton();
+    if (inRect(b, x, y)) b.action();
+    return;
+  }
+  handleAction(x);
+}
+
 canvas.addEventListener('pointerdown', e => {
   e.preventDefault();
-  // iOS needs permission for tilt, requested from a user tap
-  if (!gyroAsked && typeof DeviceOrientationEvent !== 'undefined' &&
-      typeof DeviceOrientationEvent.requestPermission === 'function') {
-    gyroAsked = true;
-    DeviceOrientationEvent.requestPermission().catch(() => {});
-  }
-  handleAction(getPos(e).x);
+  requestMotionPermission();
+  const p = getPos(e);
+  handlePointer(p.x, p.y);
 });
 
 window.addEventListener('keydown', e => {
   if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = true;
   if (e.key === 'ArrowRight' || e.key === 'd') keys.right = true;
+  if (e.key === 'ArrowUp' || e.key === 'w') keys.up = true;
+  if (e.key === 'ArrowDown' || e.key === 's') keys.down = true;
+  if (e.key === 'Escape' && state !== 'menu') { setState('menu'); return; }
   if (e.key === ' ' || e.key === 'Enter') {
     e.preventDefault();
-    handleAction(HOLDER.x);
+    if (state === 'menu') getMenuButtons()[0].action();
+    else if (state === 'credits' || state === 'instructions') setState('menu');
+    else handleAction(HOLDER.x);
   }
 });
 window.addEventListener('keyup', e => {
   if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = false;
   if (e.key === 'ArrowRight' || e.key === 'd') keys.right = false;
+  if (e.key === 'ArrowUp' || e.key === 'w') keys.up = false;
+  if (e.key === 'ArrowDown' || e.key === 's') keys.down = false;
 });
 
+// Tilt left/right (gamma) and forward/back (beta), measured from the starting position
 window.addEventListener('deviceorientation', e => {
-  if (e.gamma !== null) {
-    gyroOn = true;
-    tilt = Math.max(-1, Math.min(1, e.gamma / 30));
-  }
+  if (e.gamma == null || e.beta == null) return;
+  if (baseBeta === null) { baseBeta = e.beta; baseGamma = e.gamma; }
+  gyroOn = true;
+  tiltX = Math.max(-1, Math.min(1, (e.gamma - baseGamma) / 30));
+  tiltY = Math.max(-1, Math.min(1, (e.beta - baseBeta) / 30));
 });
+
+// Quick movement in any direction (gravity is already removed from these values)
+window.addEventListener('devicemotion', e => {
+  const a = e.acceleration;
+  if (!a || a.x == null) return;
+  accelX = Math.max(-15, Math.min(15, a.x));
+  accelY = Math.max(-15, Math.min(15, a.y));
+});
+
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', resize);
 
 // ---------- Update ----------
 function update(dt) {
@@ -201,92 +448,367 @@ function update(dt) {
 
   bubbles.forEach(b => {
     b.y -= b.s;
-    if (b.y < -10) { b.y = H + 10; b.x = Math.random() * W; }
+    if (b.y < -10) { b.y = H + 10; b.fx = Math.random(); }
   });
 
-  posts.forEach(p => { p.x = p.baseX + p.amp * Math.sin(t * p.speed + p.phase); });
+  fishes.forEach(f => {
+    f.fx += f.dir * f.speed;
+    if (f.fx > 1.08 || f.fx < -0.08) Object.assign(f, makeFish(false));
+  });
+
+  updateHazards(dt);
+  computePosts();
 
   if (state !== 'playing') return;
 
   timeLeft -= dt;
   if (timeLeft <= 0) {
     timeLeft = 0;
+    rings = [];
     setState('timeUp');
     beep(200, 0.4, 'sawtooth');
     return;
   }
-  if (!ring.active) return;
 
   const s = STAGES[stageIdx];
+  const k = W / 800;
+  const S = hazardScale();
 
-  // Water pressure: tilt (or arrow keys) push the ring, plus a slow current
-  let side = 0;
-  if (gyroOn) side += tilt * s.push;
-  if (keys.left) side -= s.push * 1.5;
-  if (keys.right) side += s.push * 1.5;
-  side += Math.sin(t * 0.02) * s.wobble * 0.04;
+  // Each ring in the air is updated separately
+  for (let i = rings.length - 1; i >= 0; i--) {
+    const r = rings[i];
+    if (r.cool > 0) r.cool--;
 
-  ring.vx += side;
-  ring.vx *= 0.995;
-  ring.vy += GRAVITY;
+    // Water pressure: tilting or moving the phone in any direction pushes the ring.
+    // Tilting forward lifts the ring. Arrow keys or W/A/S/D do the same on a computer.
+    let sideForce = tiltX * s.push;
+    let upForce = -tiltY * s.push;
+    sideForce += accelX * 0.02;
+    upForce   -= accelY * 0.02;
+    if (keys.left)  sideForce -= s.push * 1.5;
+    if (keys.right) sideForce += s.push * 1.5;
+    if (keys.up)    upForce -= s.push * 1.5;
+    if (keys.down)  upForce += s.push * 1.5;
+    sideForce += Math.sin(t * 0.02 + i) * s.wobble * 0.04;
 
-  prevY = ring.y;
-  ring.x += ring.vx;
-  ring.y += ring.vy;
+    r.vx += sideForce * k;
+    r.vy += upForce * k;
+    r.vx *= 0.995;
+    r.vy += GRAVITY;
 
-  // Score: ring drops over a post
-  for (const p of posts) {
-    if (prevY < p.top && ring.y >= p.top && ring.vy > 0 && Math.abs(ring.x - p.x) < 12) {
+    r.prevY = r.y;
+    r.x += r.vx;
+    r.y += r.vy;
+
+    // Score: ring drops over a post
+    const catchRange = 12 * k;
+    let scored = false;
+    for (const p of posts) {
+      if (r.prevY < p.top && r.y >= p.top && r.vy > 0 && Math.abs(r.x - p.x) < catchRange) {
+        scored = true;
+        break;
+      }
+    }
+    if (scored) {
+      rings.splice(i, 1);
       score += POINTS_PER_TOSS;
       flash = 20;
       beep(660, 0.15);
-      resetRing();
       if (score >= s.target) {
+        rings = [];
         if (stageIdx === STAGES.length - 1) { setState('win'); beep(880, 0.4); }
         else { setState('stageClear'); beep(880, 0.4); }
+        return;
       }
-      return;
+      continue;
     }
+
+    // Corals: the ring bounces off
+    let removed = false;
+    for (const c of hazards.corals) {
+      const cx = c.fx * W, cy = c.fy * H, cr = c.r * S;
+      const dx = r.x - cx, dy = r.y - cy;
+      const dist = Math.hypot(dx, dy);
+      const minDist = cr + RING_R * 0.7;
+      if (dist < minDist && dist > 0) {
+        const nx = dx / dist, ny = dy / dist;
+        const dot = r.vx * nx + r.vy * ny;
+        if (dot < 0) {
+          r.vx -= 1.6 * dot * nx;   // bounce, keeping 60% of the speed
+          r.vy -= 1.6 * dot * ny;
+        }
+        r.x = cx + nx * minDist;
+        r.y = cy + ny * minDist;
+        beep(220, 0.05, 'triangle');
+      }
+    }
+
+    // Sharks: the ring is snatched and lost
+    for (const sh of hazards.sharks) {
+      const sx = sh.fx * W, sy = sh.fy * H;
+      if (Math.hypot(r.x - sx, r.y - sy) < SHARK_R * S) {
+        rings.splice(i, 1);
+        beep(140, 0.25, 'sawtooth');
+        removed = true;
+        break;
+      }
+    }
+    if (removed) continue;
+
+    // Dolphins: the ring gets a boost upward
+    for (const d of hazards.dolphins) {
+      const pos = dolphinPos(d);
+      if (r.cool === 0 && Math.hypot(r.x - pos.x, r.y - pos.y) < DOLPHIN_R * S + RING_R) {
+        r.vy = -12;
+        r.vx += 1.5 * k;
+        r.cool = 40;
+        beep(500, 0.12, 'sine');
+      }
+    }
+
+    // Ring left the screen
+    if (r.y > H + 40 || r.x < -60 || r.x > W + 60) rings.splice(i, 1);
   }
 
-  // Miss: ring left the screen
-  if (ring.y > H + 40 || ring.x < -40 || ring.x > W + 40) resetRing();
+  // Out of rings with no rings in the air and the target not reached
+  if (state === 'playing' && ringsLeft === 0 && rings.length === 0 && score < s.target) {
+    setState('outOfRings');
+    beep(200, 0.4, 'sawtooth');
+  }
 }
 
-// ---------- Draw ----------
+// ---------- Drawing helpers ----------
+function drawFish(x, y, size, dir, color) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(dir, 1);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, size, size * 0.55, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(-size * 0.8, 0);
+  ctx.lineTo(-size * 1.6, -size * 0.5);
+  ctx.lineTo(-size * 1.6, size * 0.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.arc(size * 0.5, -size * 0.15, size * 0.12, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawSeaweed(w, floorY) {
+  const x0 = w.fx * W, h = w.h * H;
+  ctx.strokeStyle = w.shade;
+  ctx.lineWidth = 7;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x0, floorY);
+  for (let i = 1; i <= 10; i++) {
+    const y = floorY - h * (i / 10);
+    const x = x0 + Math.sin(t * 0.02 + w.phase + i * 0.6) * 12 * (i / 10);
+    ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+}
+
+function drawDecorCoral(c, floorY) {
+  const x = c.fx * W;
+  ctx.fillStyle = c.color;
+  ctx.beginPath(); ctx.arc(x, floorY, c.r, Math.PI, 0); ctx.fill();
+  ctx.beginPath(); ctx.arc(x - c.r * 0.7, floorY, c.r * 0.6, Math.PI, 0); ctx.fill();
+  ctx.beginPath(); ctx.arc(x + c.r * 0.7, floorY, c.r * 0.6, Math.PI, 0); ctx.fill();
+}
+
+// A hazard coral is a full round blob, so it matches its collision shape
+function drawHazardCoral(c, S) {
+  const x = c.fx * W, y = c.fy * H, r = c.r * S;
+  ctx.fillStyle = '#ff6f91';
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ffc75f';
+  ctx.beginPath(); ctx.arc(x - r * 0.35, y - r * 0.3, r * 0.35, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(x + r * 0.4, y + r * 0.2, r * 0.25, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+}
+
+function drawShark(x, y, dir, S) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(dir, 1);
+  const L = 50 * S, hh = 16 * S;
+  ctx.fillStyle = '#6c7a8a';
+  ctx.beginPath(); ctx.ellipse(0, 0, L, hh, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#e9eef2';
+  ctx.beginPath(); ctx.ellipse(0, hh * 0.35, L * 0.85, hh * 0.5, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#6c7a8a';
+  ctx.beginPath();
+  ctx.moveTo(-L * 0.2, -hh * 0.8); ctx.lineTo(L * 0.1, -hh * 2.2); ctx.lineTo(L * 0.35, -hh * 0.7);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(-L * 0.85, 0); ctx.lineTo(-L * 1.3, -hh * 1.2); ctx.lineTo(-L * 1.3, hh * 1.2);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#111';
+  ctx.beginPath(); ctx.arc(L * 0.5, -hh * 0.2, hh * 0.18, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function drawDolphin(x, y, S) {
+  ctx.save();
+  ctx.translate(x, y);
+  const L = 34 * S;
+  ctx.fillStyle = '#7fb2dd';
+  ctx.beginPath(); ctx.ellipse(0, 0, L, L * 0.38, -0.25, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#e6f2fb';
+  ctx.beginPath(); ctx.ellipse(0, L * 0.15, L * 0.8, L * 0.18, -0.25, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#7fb2dd';
+  ctx.beginPath();
+  ctx.moveTo(-L * 0.3, -L * 0.3); ctx.lineTo(-L * 0.1, -L * 0.75); ctx.lineTo(L * 0.1, -L * 0.3);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(-L * 0.9, -L * 0.05); ctx.lineTo(-L * 1.35, -L * 0.55); ctx.lineTo(-L * 1.2, L * 0.1);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#111';
+  ctx.beginPath(); ctx.arc(L * 0.55, -L * 0.1, L * 0.07, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function drawRing(x, y, color) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.arc(x, y, RING_R, 0, Math.PI * 2);
+  ctx.stroke();
+}
+
+function drawRoundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function drawButton(b) {
+  ctx.fillStyle = 'rgba(255,255,255,0.12)';
+  drawRoundRect(b.x, b.y, b.w, b.h, 14);
+  ctx.fill();
+  ctx.strokeStyle = '#8ecae6';
+  ctx.lineWidth = 2;
+  drawRoundRect(b.x, b.y, b.w, b.h, 14);
+  ctx.stroke();
+  ctx.fillStyle = '#fff';
+  ctx.textAlign = 'center';
+  ctx.font = '600 ' + fs(20) + 'px Fredoka, Arial, sans-serif';
+  ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + fs(20) * 0.35);
+  ctx.textAlign = 'left';
+}
+
 function drawOverlay(lines) {
   ctx.fillStyle = 'rgba(0,0,0,0.6)';
   ctx.fillRect(0, 0, W, H);
   ctx.fillStyle = '#fff';
   ctx.textAlign = 'center';
   lines.forEach(([text, size], i) => {
-    ctx.font = '700 ' + size + 'px Fredoka, Arial, sans-serif';
-    ctx.fillText(text, W / 2, 230 + i * 55);
+    ctx.font = '700 ' + fs(size) + 'px Fredoka, Arial, sans-serif';
+    ctx.fillText(text, W / 2, H * 0.38 + i * fs(size) * 1.3);
   });
   ctx.textAlign = 'left';
 }
 
-function draw() {
+// ---------- Drawing ----------
+function drawBackground() {
   const g = ctx.createLinearGradient(0, 0, 0, H);
   g.addColorStop(0, '#0a4a6e');
   g.addColorStop(1, '#03243a');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
 
-  ctx.fillStyle = 'rgba(255,255,255,0.25)';
-  bubbles.forEach(b => {
+  // Light rays from the surface
+  rays.forEach(r => {
+    const xTop = r.fx * W + Math.sin(t * 0.005 + r.phase) * 20;
+    const wb = r.w * W;
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
     ctx.beginPath();
-    ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+    ctx.moveTo(xTop - 4, 0);
+    ctx.lineTo(xTop + 4, 0);
+    ctx.lineTo(xTop + wb * 1.5, H);
+    ctx.lineTo(xTop - wb * 0.5, H);
+    ctx.closePath();
     ctx.fill();
   });
 
-  ctx.fillStyle = '#1b5e4a';
-  ctx.fillRect(0, FLOOR_Y, W, H - FLOOR_Y);
+  // Fish swim behind the posts
+  fishes.forEach(f => drawFish(f.fx * W, f.fy * H, f.size, f.dir, f.color));
+
+  const floorY = H - FLOOR_H;
+  seaweeds.forEach(w => drawSeaweed(w, floorY));
+
+  // Sandy floor with decorative corals
+  ctx.fillStyle = '#c9a66b';
+  ctx.fillRect(0, floorY, W, FLOOR_H);
+  ctx.fillStyle = '#b08d55';
+  ctx.fillRect(0, floorY, W, 6);
+  decorCorals.forEach(c => drawDecorCoral(c, floorY + 2));
+
+  // Bubbles rising
+  ctx.fillStyle = 'rgba(255,255,255,0.25)';
+  bubbles.forEach(b => {
+    ctx.beginPath();
+    ctx.arc(b.fx * W, b.y, b.r, 0, Math.PI * 2);
+    ctx.fill();
+  });
+}
+
+function drawMenu() {
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#fff';
+  ctx.font = '700 ' + fs(46) + 'px Fredoka, Arial, sans-serif';
+  ctx.fillText('Underwater', W / 2, H * 0.2);
+  ctx.fillText('Pressure', W / 2, H * 0.2 + fs(46) * 1.15);
+  ctx.fillStyle = '#ff9f1c';
+  ctx.font = '600 ' + fs(18) + 'px Fredoka, Arial, sans-serif';
+  ctx.fillText('Beta Build', W / 2, H * 0.2 + fs(46) * 2.1);
+  ctx.textAlign = 'left';
+  getMenuButtons().forEach(drawButton);
+}
+
+function drawCredits() {
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#fff';
+  ctx.font = '700 ' + fs(40) + 'px Fredoka, Arial, sans-serif';
+  ctx.fillText('Credits', W / 2, H * 0.16);
+  let y = H * 0.28;
+  CREDITS.forEach(([text, size]) => {
+    ctx.font = '500 ' + fs(size) + 'px Fredoka, Arial, sans-serif';
+    ctx.fillText(text, W / 2, y);
+    y += fs(size) * 2;
+  });
+  ctx.textAlign = 'left';
+  drawButton(getBackButton());
+}
+
+function drawGame() {
+  const S = hazardScale();
+  const floorY = H - FLOOR_H;
+
+  // Hazards sit behind the posts and rings
+  hazards.corals.forEach(c => drawHazardCoral(c, S));
+  hazards.sharks.forEach(sh => drawShark(sh.fx * W, sh.fy * H, sh.dir, S));
+  hazards.dolphins.forEach(d => {
+    const pos = dolphinPos(d);
+    drawDolphin(pos.x, pos.y, S);
+  });
 
   // Posts
   posts.forEach(p => {
     ctx.fillStyle = flash > 0 ? '#ffd166' : '#8b5a2b';
-    ctx.fillRect(p.x - 6, p.top, 12, FLOOR_Y - p.top);
+    ctx.fillRect(p.x - 6, p.top, 12, floorY - p.top);
     ctx.fillStyle = '#c98b4f';
     ctx.beginPath();
     ctx.arc(p.x, p.top, 8, 0, Math.PI * 2);
@@ -297,40 +819,137 @@ function draw() {
   ctx.fillStyle = '#8ecae6';
   ctx.fillRect(HOLDER.x - 30, HOLDER.y + 10, 60, 12);
 
-  // Ring
-  ctx.strokeStyle = '#ff9f1c';
-  ctx.lineWidth = 10;
-  ctx.beginPath();
-  ctx.arc(ring.x, ring.y, RING_R, 0, Math.PI * 2);
-  ctx.stroke();
+  // Rings in the air
+  rings.forEach(r => drawRing(r.x, r.y, '#ff9f1c'));
 
-  // HUD during play
-  if (state === 'playing' || state === 'stageClear' || state === 'timeUp' || state === 'win') {
-    const s = STAGES[stageIdx];
-    ctx.fillStyle = '#fff';
-    ctx.font = '600 22px Fredoka, Arial, sans-serif';
-    ctx.fillText(s.name, 20, 35);
-    ctx.font = '500 19px Fredoka, Arial, sans-serif';
-    ctx.fillText('Time: ' + Math.ceil(timeLeft), 20, 65);
-    ctx.fillText('Target Score: ' + s.target, 20, 90);
-    ctx.fillText('Score: ' + score, 20, 115);
+  // Rings left to throw, shown in the top-right corner
+  for (let i = 0; i < Math.min(ringsLeft, 10); i++) {
+    ctx.strokeStyle = '#ff9f1c';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(W - 26 - i * 24, 64, 9, 0, Math.PI * 2);
+    ctx.stroke();
   }
 
-  if (state === 'playing' && !ring.active) {
-    ctx.fillStyle = '#fff';
-    ctx.font = '500 17px Fredoka, Arial, sans-serif';
-    ctx.fillText('Tap where the ring should land. Tilt your phone or use ← → to push it.', 20, H - 12);
+  // HUD
+  const s = STAGES[stageIdx];
+  ctx.fillStyle = '#fff';
+  ctx.font = '600 ' + fs(22) + 'px Fredoka, Arial, sans-serif';
+  ctx.fillText(s.name, 20, 35);
+  ctx.font = '500 ' + fs(19) + 'px Fredoka, Arial, sans-serif';
+  ctx.fillText('Time: ' + Math.ceil(timeLeft), 20, 65);
+  ctx.fillText('Target Score: ' + s.target, 20, 90);
+  ctx.fillText('Score: ' + score, 20, 115);
+  ctx.fillText('Rings left: ' + ringsLeft, 20, 140);
+
+  if (state === 'playing' && rings.length === 0) {
+    ctx.font = '500 ' + fs(17) + 'px Fredoka, Arial, sans-serif';
+    ctx.fillText('Tap where the ring should land', 20, 172);
+    ctx.fillText('Tilt or move your phone to steer', 20, 194);
   }
 
-  if (state === 'title') {
-    drawOverlay([['Underwater Pressure', 44], ['Beta Build: 3 stages', 22], ['Tap to start', 22]]);
-  } else if (state === 'stageClear') {
+  if (state === 'stageClear') {
     drawOverlay([['Stage Clear!', 44], ['Tap to continue', 22]]);
   } else if (state === 'timeUp') {
-    drawOverlay([['Time Up!', 44], ['Score ' + score + ' of ' + STAGES[stageIdx].target, 22], ['Tap to restart from Stage 1', 22]]);
+    drawOverlay([['Time Up!', 44], ['Score ' + score + ' of ' + s.target, 22], ['Tap to restart from Stage 1', 22]]);
+  } else if (state === 'outOfRings') {
+    drawOverlay([['Out of rings!', 44], ['Score ' + score + ' of ' + s.target, 22], ['Tap to restart from Stage 1', 22]]);
   } else if (state === 'win') {
     drawOverlay([['You beat all stages!', 40], ['Tap to play again', 22]]);
   }
+}
+
+// The instructions text. Stage numbers are read from STAGES, so they stay correct if you tune the game.
+function getInstructions() {
+  const stageLines = STAGES.map((s, i) =>
+    `Stage ${i + 1}: ${s.target} points in ${s.time} seconds with ${s.rings} rings.`).join(' ');
+  return [
+    ['Goal', 'Land rings over the posts to reach the target score before time runs out.'],
+    ['Throwing', 'Tap where you want the ring to go. You can throw again after a short pause.'],
+    ['Steering', 'Tilt or move your phone to push rings. Tilt forward to lift them. On a computer, use the arrow keys or WASD.'],
+    ['Scoring', `Each ring that drops over a post scores ${POINTS_PER_TOSS} points.`],
+    ['Passing a stage', 'Reach the target score before time runs out and before you run out of rings. ' + stageLines],
+    ['Underwater hazards', 'Coral bounces rings away. A shark snatches any ring it touches. A dolphin boosts rings upward. Later stages add more hazards and faster sharks.'],
+    ['Tip', 'Watch the sharks before you throw, and use a dolphin to get a ring higher.']
+  ];
+}
+
+// Split text into lines that fit maxW, using the font that is currently set
+function wrapLines(text, maxW) {
+  const words = text.split(' ');
+  const lines = [];
+  let line = '';
+  words.forEach(w => {
+    const test = line ? line + ' ' + w : w;
+    if (ctx.measureText(test).width > maxW && line) {
+      lines.push(line);
+      line = w;
+    } else {
+      line = test;
+    }
+  });
+  if (line) lines.push(line);
+  return lines;
+}
+
+// Work out the layout at a given text size
+function instructionLayout(size) {
+  const maxW = Math.min(W * 0.86, 560);
+  ctx.font = '500 ' + size + 'px Fredoka, Arial, sans-serif';
+  const items = [];
+  let height = 0;
+  getInstructions().forEach(([head, body]) => {
+    const lines = wrapLines(body, maxW);
+    items.push({ head, lines });
+    height += (size + 3) * 1.5 + lines.length * size * 1.35 + size * 0.8;
+  });
+  return { items, height, maxW };
+}
+
+function drawInstructions() {
+  const topY = H * 0.14;
+  const back = getBackButton();
+  const bottomLimit = back.y - 12;
+
+  // Shrink the text until everything fits on the screen
+  let size = 16;
+  let layout = instructionLayout(size);
+  while (size > 10 && topY + layout.height > bottomLimit) {
+    size--;
+    layout = instructionLayout(size);
+  }
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#fff';
+  ctx.font = '700 ' + fs(36) + 'px Fredoka, Arial, sans-serif';
+  ctx.fillText('How to Play', W / 2, H * 0.1);
+
+  ctx.textAlign = 'left';
+  const x = W / 2 - layout.maxW / 2;
+  let y = topY;
+  layout.items.forEach(item => {
+    ctx.fillStyle = '#ffd166';
+    ctx.font = '600 ' + (size + 3) + 'px Fredoka, Arial, sans-serif';
+    ctx.fillText(item.head, x, y + size);
+    y += (size + 3) * 1.5;
+    ctx.fillStyle = '#fff';
+    ctx.font = '500 ' + size + 'px Fredoka, Arial, sans-serif';
+    item.lines.forEach(line => {
+      ctx.fillText(line, x, y + size);
+      y += size * 1.35;
+    });
+    y += size * 0.8;
+  });
+
+  drawButton(back);
+}
+
+function draw() {
+  drawBackground();
+  if (state === 'menu') { drawMenu(); return; }
+  if (state === 'credits') { drawCredits(); return; }
+  if (state === 'instructions') { drawInstructions(); return; }
+  drawGame();
 }
 
 // ---------- Main loop ----------
@@ -342,8 +961,9 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 
-resetRing();
-buildPosts();
+resize();
+buildHazards();
+computePosts();
 requestAnimationFrame(loop);
 </script>
 </body>
