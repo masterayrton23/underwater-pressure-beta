@@ -62,17 +62,25 @@ const DOLPHIN_PERIOD = 7;      // seconds for a dolphin to cross the screen
 const MUSIC_BASE = 0.3;        // background music volume at the High setting (keep it low)
 const AMBIENCE_BASE = 0.12;    // underwater water sound at the High setting
 
-// Credits shown on the Credits screen. Replace the bracketed parts with your names.
+// Credits shown on the Credits screen. The portrait image appears below these lines.
 const CREDITS = [
-  ['Underwater Pressure', 28],
-  ['Original 2014 capstone project', 18],
-  ['Created by [Your Name]', 18],
-  ['Team: [Team Member Names]', 18],
-  ['Beta rebuild in HTML5 and JavaScript', 16],
-  ['Background music: [Track name and artist]', 16],
-  ['Font: Fredoka (Google Fonts)', 16],
-  ['Thank you for playing!', 20]
+  ['Created, Designed & Directed By', 16],
+  ['Ayrton Adiong', 28],
+  ['Original Concept & Development', 16],
+  ['2014 Capstone Project', 16],
+  ['Built with Unity 3D', 16],
+  ['2027 Recreation & Modernization', 16],
+  ['Recreated with Claude AI', 16],
+  ['Thank you for playing.', 20],
+  ['© 2014–2027 Ayrton Adiong. All rights reserved.', 13]
 ];
+
+// Music on/off (sound effects are not affected)
+let musicMuted = false;
+
+// Portrait image for the Credits screen
+const avatar = new Image();
+avatar.src = 'avatar.png';       // upload avatar.png next to index.html
 
 // Stage settings:
 //  rings: how many rings the player gets
@@ -138,6 +146,8 @@ logo.src = 'logo.png';          // upload logo.png next to index.html
 // ---------- Background music ----------
 const music = new Audio('music.mp3');   // upload music.mp3 next to index.html
 music.loop = true;
+// Safety net: if a browser ends the track anyway, start it again from the beginning
+music.addEventListener('ended', () => { music.currentTime = 0; music.play().catch(() => {}); });
 let musicCur = 0;               // current music volume, eased toward its target
 
 // ---------- Water sound (generated in the browser) ----------
@@ -440,17 +450,17 @@ function handleAction(tapX) {
 
 // Menu and credits buttons
 function getMenuButtons() {
-  const bw = Math.min(W * 0.7, 300), bh = 54, x = W / 2 - bw / 2;
-  return [
-    { label: 'Play Game', y: H * 0.47,
-      action: () => { bubble(520, 760, 0.08); startGame(); } },
-    { label: 'How to Play', y: H * 0.47 + 74,
-      action: () => { bubble(520, 760, 0.08); setState('instructions'); } },
-    { label: 'Credits', y: H * 0.47 + 148,
-      action: () => { bubble(520, 760, 0.08); setState('credits'); } },
-    { label: 'Volume: ' + VOLUME_NAMES[volumeIdx], y: H * 0.47 + 222,
-      action: () => { volumeIdx = (volumeIdx + 1) % VOLUME_LEVELS.length; bubble(520, 760, 0.08); } }
-  ].map(b => ({ x, y: b.y, w: bw, h: bh, label: b.label, action: b.action }));
+  const bw = Math.min(W * 0.7, 300), bh = 50, x = W / 2 - bw / 2;
+  const items = [
+    { label: 'Play Game', action: () => { bubble(520, 760, 0.08); startGame(); } },
+    { label: 'How to Play', action: () => { bubble(520, 760, 0.08); setState('instructions'); } },
+    { label: 'Credits', action: () => { bubble(520, 760, 0.08); setState('credits'); } },
+    { label: 'Volume: ' + VOLUME_NAMES[volumeIdx],
+      action: () => { volumeIdx = (volumeIdx + 1) % VOLUME_LEVELS.length; bubble(520, 760, 0.08); } },
+    { label: musicMuted ? 'Music: Off' : 'Music: On',
+      action: () => { musicMuted = !musicMuted; bubble(520, 760, 0.08); } }
+  ];
+  return items.map((b, i) => ({ x, y: H * 0.43 + i * 62, w: bw, h: bh, label: b.label, action: b.action }));
 }
 
 function getBackButton() {
@@ -467,7 +477,7 @@ const OVERLAY_STATES = ['stageClear', 'timeUp', 'outOfRings', 'win'];
 // Small Menu button in the bottom-left corner during play
 function getGameMenuButton() {
   return {
-    x: 12, y: H - 56, w: 110, h: 36, size: 16, label: 'Menu',
+    x: 12, y: H - 36, w: 110, h: 30, size: 14, label: 'Menu',
     fill: 'rgba(6,31,46,0.9)',
     action: () => { bubble(520, 760, 0.08); setState('menu'); }
   };
@@ -576,7 +586,7 @@ function update(dt) {
   // Audio levels: music plays on menus and between stages and fades out during play.
   // The water hiss runs all the time.
   const level = VOLUME_LEVELS[volumeIdx];
-  const musicTarget = state === 'playing' ? 0 : MUSIC_BASE * level;
+  const musicTarget = (state === 'playing' || musicMuted) ? 0 : MUSIC_BASE * level;
   musicCur += (musicTarget - musicCur) * 0.05;
   music.volume = Math.max(0, Math.min(1, musicCur));
   if (ambGain) ambGain.gain.value = level * AMBIENCE_BASE * (state === 'playing' ? 1 : 0.6);
@@ -928,19 +938,55 @@ function drawMenu() {
   getMenuButtons().forEach(drawButton);
 }
 
+function creditSize(size, sc) {
+  return Math.max(10, Math.round(fs(size) * sc));
+}
+
+function creditsHeight(sc, logoLoaded, logoBase) {
+  let h = 0;
+  CREDITS.forEach(([, size]) => { h += creditSize(size, sc) * 1.7; });
+  if (logoLoaded) h += 10 * sc + logoBase * sc;
+  return h;
+}
+
 function drawCredits() {
+  const back = getBackButton();
+  const topY = H * 0.17;
+  const bottomLimit = back.y - 12;
+  const logoLoaded = avatar.complete && avatar.naturalWidth > 0;
+  const logoBase = 100;
+
+  // Shrink the text and logo until everything fits above the Back button
+  let sc = 1;
+  let total = creditsHeight(sc, logoLoaded, logoBase);
+  while (sc > 0.6 && topY + total > bottomLimit) {
+    sc -= 0.05;
+    total = creditsHeight(sc, logoLoaded, logoBase);
+  }
+
   ctx.textAlign = 'center';
   ctx.fillStyle = '#fff';
   ctx.font = '700 ' + fs(40) + 'px Fredoka, Arial, sans-serif';
-  ctx.fillText('Credits', W / 2, H * 0.16);
-  let y = H * 0.28;
+  ctx.fillText('Credits', W / 2, H * 0.11);
+
+  let y = topY;
   CREDITS.forEach(([text, size]) => {
-    ctx.font = '500 ' + fs(size) + 'px Fredoka, Arial, sans-serif';
-    ctx.fillText(text, W / 2, y);
-    y += fs(size) * 2;
+    const eff = creditSize(size, sc);
+    ctx.font = (size >= 20 ? '700 ' : '500 ') + eff + 'px Fredoka, Arial, sans-serif';
+    ctx.fillText(text, W / 2, y + eff);
+    y += eff * 1.7;
   });
+
+  // Portrait centered below the credits
+  if (logoLoaded) {
+    const lh = logoBase * sc;
+    const lw = lh * avatar.naturalWidth / avatar.naturalHeight;
+    y += 10 * sc;
+    ctx.drawImage(avatar, W / 2 - lw / 2, y, lw, lh);
+  }
+
   ctx.textAlign = 'left';
-  drawButton(getBackButton());
+  drawButton(back);
 }
 
 // The instructions text. Stage numbers are read from STAGES, so they stay correct if you tune the game.
