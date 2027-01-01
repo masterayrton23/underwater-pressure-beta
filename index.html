@@ -61,7 +61,7 @@ const POINTS_PER_TOSS = 10;
 const POST_TOP_FRAC = 0.42;    // post tops sit at 42% of the screen height
 const FLOOR_H = 40;
 
-const CORAL_R = 26;            // base size of a hazard coral
+const CORAL_R = 18;            // base size of a hazard coral
 const SHARK_R = 40;            // base size of a shark (collision radius)
 const DOLPHIN_R = 34;          // base size of a dolphin (collision radius)
 const DOLPHIN_PERIOD = 7;      // seconds for a dolphin to cross the screen
@@ -477,7 +477,7 @@ function buildHazards() {
   // Pick a horizontal spot that isn't directly on a post
   const safeX = () => {
     for (let i = 0; i < 30; i++) {
-      const fx = 0.2 + Math.random() * 0.6;
+      const fx = Math.random() < 0.5 ? 0.08 + Math.random() * 0.2 : 0.72 + Math.random() * 0.2;
       if (postFx.every(px => Math.abs(fx - px) > 0.1)) return fx;
     }
     return 0.5;
@@ -991,9 +991,10 @@ function update(dt) {
     if (keys.left) HOLDER.x -= 4 * k;
     if (keys.right) HOLDER.x += 4 * k;
     HOLDER.x = Math.max(40, Math.min(W - 40, HOLDER.x));
-    if (keys.up) throwPower = Math.min(1.3, throwPower + 0.01);
-    if (keys.down) throwPower = Math.max(0.7, throwPower - 0.01);
   }
+  // Up and down set the throw power at any time
+  if (keys.up) throwPower = Math.min(1.3, throwPower + 0.01);
+  if (keys.down) throwPower = Math.max(0.7, throwPower - 0.01);
 
   // Each ring in the air is updated separately
   for (let i = rings.length - 1; i >= 0; i--) {
@@ -1009,8 +1010,6 @@ function update(dt) {
     upForce   -= (Math.abs(accelY) < 0.6 ? 0 : accelY) * 0.01;
     if (keys.left)  sideForce -= s.push * 1.5;
     if (keys.right) sideForce += s.push * 1.5;
-    if (keys.up)    upForce -= s.push * 1.5;
-    if (keys.down)  upForce += s.push * 1.5;
     sideForce += Math.sin(t * 0.02 + i) * s.wobble * 0.02;
 
     r.vx += sideForce * k;
