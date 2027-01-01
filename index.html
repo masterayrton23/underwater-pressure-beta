@@ -338,7 +338,19 @@ function resize() {
 }
 
 // ---------- Setup helpers ----------
-function setState(s) { state = s; stateSince = performance.now(); }
+// ---------- Scrolling for How to Play and Credits ----------
+let scrollY = 0, scrollMax = 0;
+let dragInfo = null;   // { startY, startScroll, moved } while a finger or mouse is dragging
+
+function scrollBy(d) {
+  scrollY = Math.max(0, Math.min(scrollMax, scrollY + d));
+}
+
+function setState(s) {
+  state = s;
+  stateSince = performance.now();
+  if (s === 'instructions' || s === 'credits') scrollY = 0;
+}
 
 function computePosts() {
   posts = STAGES[stageIdx].posts.map(p => ({
@@ -566,11 +578,46 @@ canvas.addEventListener('pointerdown', e => {
   ensureAudio();
   requestMotionPermission();
   const p = getPos(e);
+  if (state === 'credits' || state === 'instructions') {
+    // Start a possible drag. A short tap is handled on pointerup.
+    dragInfo = { startY: p.y, startScroll: scrollY, moved: false };
+    return;
+  }
   handlePointer(p.x, p.y);
 });
 
+canvas.addEventListener('pointermove', e => {
+  if (!dragInfo) return;
+  const p = getPos(e);
+  const dy = p.y - dragInfo.startY;
+  if (Math.abs(dy) > 6) dragInfo.moved = true;
+  scrollY = Math.max(0, Math.min(scrollMax, dragInfo.startScroll - dy));
+});
+
+canvas.addEventListener('pointerup', e => {
+  if (!dragInfo) return;
+  const p = getPos(e);
+  const wasTap = !dragInfo.moved;
+  dragInfo = null;
+  if (wasTap) handlePointer(p.x, p.y);
+});
+
+canvas.addEventListener('pointercancel', () => { dragInfo = null; });
+
+// Mouse wheel scrolling on computers
+canvas.addEventListener('wheel', e => {
+  if (state === 'credits' || state === 'instructions') {
+    e.preventDefault();
+    scrollBy(e.deltaY);
+  }
+}, { passive: false });
+
 window.addEventListener('keydown', e => {
   ensureAudio();
+  if ((state === 'credits' || state === 'instructions') &&
+      ['ArrowUp', 'ArrowDown', 'w', 's'].includes(e.key)) {
+    scrollBy(e.key === 'ArrowDown' || e.key === 's' ? 60 : -60);
+  }
   if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = true;
   if (e.key === 'ArrowRight' || e.key === 'd') keys.right = true;
   if (e.key === 'ArrowUp' || e.key === 'w') keys.up = true;
@@ -1174,50 +1221,57 @@ function creditSize(size, sc) {
   return Math.max(10, Math.round(fs(size) * sc));
 }
 
-function creditsHeight(sc, logoLoaded, logoBase) {
-  let h = 0;
-  CREDITS.forEach(([, size]) => { h += creditSize(size, sc) * 1.7; });
-  if (logoLoaded) h += 10 * sc + logoBase * sc;
-  return h;
+// Thin scroll bar on the right edge, shown only when there is more to scroll
+function drawScrollbar(viewTop, viewBottom, contentH) {
+  if (scrollMax <= 0) return;
+  const trackH = viewBottom - viewTop;
+  const barH = Math.max(30, trackH * trackH / contentH);
+  const barY = viewTop + (trackH - barH) * (scrollY / scrollMax);
+  ctx.fillStyle = 'rgba(255,255,255,0.35)';
+  drawRoundRect(W - 8, barY, 5, barH, 3);
+  ctx.fill();
 }
 
 function drawCredits() {
   const back = getBackButton();
-  const topY = H * 0.17;
-  const bottomLimit = back.y - 12;
+  const viewTop = H * 0.17;
+  const viewBottom = back.y - 10;
   const logoLoaded = avatar.complete && avatar.naturalWidth > 0;
-  const logoBase = 100;
+  const logoH = 100;
+  const logoW = logoLoaded ? logoH * avatar.naturalWidth / avatar.naturalHeight : 0;
 
-  // Shrink the text and logo until everything fits above the Back button
-  let sc = 1;
-  let total = creditsHeight(sc, logoLoaded, logoBase);
-  while (sc > 0.6 && topY + total > bottomLimit) {
-    sc -= 0.05;
-    total = creditsHeight(sc, logoLoaded, logoBase);
-  }
+  let contentH = 0;
+  CREDITS.forEach(([, size]) => { contentH += creditSize(size, 1) * 1.7; });
+  if (logoLoaded) contentH += 14 + logoH;
+  scrollMax = Math.max(0, contentH - (viewBottom - viewTop));
+  scrollY = Math.min(scrollY, scrollMax);
 
+  // Title stays fixed at the top
   ctx.textAlign = 'center';
   ctx.fillStyle = '#fff';
   ctx.font = '700 ' + fs(40) + 'px Fredoka, Arial, sans-serif';
   ctx.fillText('Credits', W / 2, H * 0.11);
 
-  let y = topY;
+  // Scrolling content, clipped to the area between the title and the Back button
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, viewTop, W, viewBottom - viewTop);
+  ctx.clip();
+  let y = viewTop - scrollY;
   CREDITS.forEach(([text, size]) => {
-    const eff = creditSize(size, sc);
+    const eff = creditSize(size, 1);
     ctx.font = (size >= 20 ? '700 ' : '500 ') + eff + 'px Fredoka, Arial, sans-serif';
     ctx.fillText(text, W / 2, y + eff);
     y += eff * 1.7;
   });
-
-  // Portrait centered below the credits
   if (logoLoaded) {
-    const lh = logoBase * sc;
-    const lw = lh * avatar.naturalWidth / avatar.naturalHeight;
-    y += 10 * sc;
-    ctx.drawImage(avatar, W / 2 - lw / 2, y, lw, lh);
+    y += 14;
+    ctx.drawImage(avatar, W / 2 - logoW / 2, y, logoW, logoH);
   }
+  ctx.restore();
 
   ctx.textAlign = 'left';
+  drawScrollbar(viewTop, viewBottom, contentH);
   drawButton(back);
 }
 
@@ -1273,26 +1327,28 @@ function instructionLayout(size) {
 }
 
 function drawInstructions() {
-  const topY = H * 0.14;
   const back = getBackButton();
-  const bottomLimit = back.y - 12;
+  const viewTop = H * 0.16;
+  const viewBottom = back.y - 10;
+  const size = Math.max(12, Math.round(16 * Math.min(1, W / 560)));
+  const layout = instructionLayout(size);
+  scrollMax = Math.max(0, layout.height - (viewBottom - viewTop));
+  scrollY = Math.min(scrollY, scrollMax);
 
-  // Shrink the text until everything fits on the screen
-  let size = 16;
-  let layout = instructionLayout(size);
-  while (size > 10 && topY + layout.height > bottomLimit) {
-    size--;
-    layout = instructionLayout(size);
-  }
-
+  // Title stays fixed at the top
   ctx.textAlign = 'center';
   ctx.fillStyle = '#fff';
   ctx.font = '700 ' + fs(36) + 'px Fredoka, Arial, sans-serif';
   ctx.fillText('How to Play', W / 2, H * 0.1);
 
+  // Scrolling text, clipped to the area between the title and the Back button
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, viewTop, W, viewBottom - viewTop);
+  ctx.clip();
   ctx.textAlign = 'left';
   const x = W / 2 - layout.maxW / 2;
-  let y = topY;
+  let y = viewTop - scrollY;
   layout.items.forEach(item => {
     ctx.fillStyle = '#ffd166';
     ctx.font = '600 ' + (size + 3) + 'px Fredoka, Arial, sans-serif';
@@ -1306,7 +1362,9 @@ function drawInstructions() {
     });
     y += size * 0.8;
   });
+  ctx.restore();
 
+  drawScrollbar(viewTop, viewBottom, layout.height);
   drawButton(back);
 }
 
