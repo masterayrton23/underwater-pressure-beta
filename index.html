@@ -72,6 +72,7 @@ const CREDITS = [
   ['2027 Recreation & Modernization', 16],
   ['Recreated with Claude AI', 16],
   ['Thank you for playing.', 20],
+  ['Art: Kenney.nl (CC0 public domain)', 13],
   ['© 2014–2027 Ayrton Adiong. All rights reserved.', 13]
 ];
 
@@ -170,6 +171,21 @@ let gyroOn = false, gyroAsked = false;
 let tiltX = 0, tiltY = 0;       // phone tilt, -1 to 1 on each axis
 let accelX = 0, accelY = 0;     // quick phone movement, from the motion sensor
 let baseBeta = null, baseGamma = null;  // starting position, set when the game starts
+
+// ---------- Art from Kenney (CC0), in the assets folder ----------
+const ringImg = new Image();
+ringImg.src = 'assets/ring.png';
+const poleImg = new Image();
+poleImg.src = 'assets/pole.png';
+
+// Draws an image centered at (x, y). Returns false if it hasn't loaded yet.
+function drawSprite(img, x, y, w, h) {
+  if (img.complete && img.naturalWidth > 0) {
+    ctx.drawImage(img, x - w / 2, y - h / 2, w, h);
+    return true;
+  }
+  return false;
+}
 
 // ---------- Logo ----------
 const logo = new Image();
@@ -1570,7 +1586,11 @@ function drawGame() {
   // Posts
   posts.forEach(p => {
     ctx.fillStyle = flash > 0 ? '#ffd166' : '#8b5a2b';
-    ctx.fillRect(p.x - 6, p.top, 12, floorY - p.top);
+    if (poleImg.complete && poleImg.naturalWidth > 0) {
+      ctx.drawImage(poleImg, p.x - 9, p.top, 18, floorY - p.top);
+    } else {
+      ctx.fillRect(p.x - 6, p.top, 12, floorY - p.top);
+    }
     ctx.fillStyle = '#c98b4f';
     ctx.beginPath();
     ctx.arc(p.x, p.top, 8, 0, Math.PI * 2);
@@ -1582,11 +1602,13 @@ function drawGame() {
     for (let j = 0; j < postStacks[pi]; j++) {
       const y = p.top + 10 + j * 12;
       if (y > H - FLOOR_H) break;
-      ctx.strokeStyle = '#ff9f1c';
-      ctx.lineWidth = 5;
-      ctx.beginPath();
-      ctx.ellipse(p.x, y, RING_R, RING_R * 0.45, 0, 0, Math.PI * 2);
-      ctx.stroke();
+      if (!drawSprite(ringImg, p.x, y, RING_R * 2.6, RING_R * 2.6)) {
+        ctx.strokeStyle = '#ff9f1c';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.ellipse(p.x, y, RING_R, RING_R * 0.45, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
   });
 
@@ -1595,7 +1617,7 @@ function drawGame() {
   ctx.fillRect(HOLDER.x - 30, HOLDER.y + 10, 60, 12);
 
   // Rings in the air
-  rings.forEach(r => drawRing(r.x, r.y, '#ff9f1c'));
+  rings.forEach(r => { if (!drawSprite(ringImg, r.x, r.y, RING_R * 2.6, RING_R * 2.6)) drawRing(r.x, r.y, '#ff9f1c'); });
   drawFloats();
 
   // Rings left to throw, shown in the top-right corner
