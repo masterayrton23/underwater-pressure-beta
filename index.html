@@ -461,7 +461,36 @@ function getBackButton() {
   };
 }
 
+// Screens where the player has finished a stage or run
+const OVERLAY_STATES = ['stageClear', 'timeUp', 'outOfRings', 'win'];
+
+// Small Menu button in the bottom-left corner during play
+function getGameMenuButton() {
+  return {
+    x: 12, y: H - FLOOR_H + 6, w: 100, h: 28, size: 15, label: 'Menu',
+    action: () => { bubble(520, 760, 0.08); setState('menu'); }
+  };
+}
+
+// Main Menu button on the stage-clear, time-up, out-of-rings, and win screens
+function getOverlayMenuButton() {
+  const bw = Math.min(W * 0.7, 300);
+  return {
+    x: W / 2 - bw / 2, y: H * 0.62, w: bw, h: 54, label: 'Main Menu',
+    action: () => { bubble(520, 760, 0.08); setState('menu'); }
+  };
+}
+
 function handlePointer(x, y) {
+  // The menu buttons are checked first, so tapping them doesn't also throw a ring
+  if (state === 'playing' && inRect(getGameMenuButton(), x, y)) {
+    getGameMenuButton().action();
+    return;
+  }
+  if (OVERLAY_STATES.includes(state) && inRect(getOverlayMenuButton(), x, y)) {
+    getOverlayMenuButton().action();
+    return;
+  }
   if (state === 'menu') {
     for (const b of getMenuButtons()) {
       if (inRect(b, x, y)) { b.action(); return; }
@@ -803,6 +832,7 @@ function drawRoundRect(x, y, w, h, r) {
 }
 
 function drawButton(b) {
+  const sz = b.size || 20;
   ctx.fillStyle = 'rgba(255,255,255,0.12)';
   drawRoundRect(b.x, b.y, b.w, b.h, 14);
   ctx.fill();
@@ -812,8 +842,8 @@ function drawButton(b) {
   ctx.stroke();
   ctx.fillStyle = '#fff';
   ctx.textAlign = 'center';
-  ctx.font = '600 ' + fs(20) + 'px Fredoka, Arial, sans-serif';
-  ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + fs(20) * 0.35);
+  ctx.font = '600 ' + fs(sz) + 'px Fredoka, Arial, sans-serif';
+  ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + fs(sz) * 0.35);
   ctx.textAlign = 'left';
 }
 
@@ -1046,6 +1076,8 @@ function drawGame() {
   ctx.fillText('Score: ' + score, 20, 115);
   ctx.fillText('Rings left: ' + ringsLeft, 20, 140);
 
+  if (state === 'playing') drawButton(getGameMenuButton());
+
   if (state === 'playing' && rings.length === 0) {
     ctx.font = '500 ' + fs(17) + 'px Fredoka, Arial, sans-serif';
     ctx.fillText('Tap where the ring should land', 20, 172);
@@ -1061,6 +1093,8 @@ function drawGame() {
   } else if (state === 'win') {
     drawOverlay([['You beat all stages!', 40], ['Tap to play again', 22]]);
   }
+
+  if (OVERLAY_STATES.includes(state)) drawButton(getOverlayMenuButton());
 }
 
 function draw() {
