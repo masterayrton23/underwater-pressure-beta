@@ -296,6 +296,43 @@ function startAmbience() {
   lfo.start();
 }
 
+// Played when a stage is failed (time up or out of rings)
+function playFailSound() {
+  const level = VOLUME_LEVELS[volumeIdx];
+  if (!audioCtx || level <= 0) return;
+  const now = audioCtx.currentTime;
+  [392, 330, 262].forEach((freq, i) => {
+    const start = now + i * 0.22;
+    const o = audioCtx.createOscillator();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(freq, start);
+    o.frequency.exponentialRampToValueAtTime(freq * 0.93, start + 0.3);
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.0001, start);
+    g.gain.exponentialRampToValueAtTime(0.18 * level, start + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, start + 0.3);
+    o.connect(g);
+    g.connect(audioCtx.destination);
+    o.start(start);
+    o.stop(start + 0.32);
+  });
+  // A low splash as the last note fades
+  const src2 = audioCtx.createBufferSource();
+  src2.buffer = noiseBuf;
+  const bp = audioCtx.createBiquadFilter();
+  bp.type = 'lowpass';
+  bp.frequency.value = 500;
+  const g2 = audioCtx.createGain();
+  g2.gain.setValueAtTime(0.0001, now + 0.66);
+  g2.gain.exponentialRampToValueAtTime(0.35 * level, now + 0.7);
+  g2.gain.exponentialRampToValueAtTime(0.001, now + 1.3);
+  src2.connect(bp);
+  bp.connect(g2);
+  g2.connect(audioCtx.destination);
+  src2.start(now + 0.66, Math.random() * 1.5);
+  src2.stop(now + 1.35);
+}
+
 // A short water splash (noise burst)
 function splash(strength = 1, dur = 0.25) {
   const level = VOLUME_LEVELS[volumeIdx];
@@ -935,7 +972,7 @@ function update(dt) {
     timeLeft = 0;
     rings = [];
     setState('timeUp');
-    bubble(300, 80, 0.6);
+    playFailSound();
     return;
   }
 
@@ -1075,7 +1112,7 @@ function update(dt) {
   // Out of rings with no rings in the air and the target not reached
   if (state === 'playing' && ringsLeft === 0 && rings.length === 0 && score < s.target) {
     setState('outOfRings');
-    bubble(300, 80, 0.6);
+    playFailSound();
   }
 }
 
