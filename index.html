@@ -1746,13 +1746,7 @@ function drawGame() {
   drawFloats();
 
   // Rings left to throw, shown in the top-right corner
-  for (let i = 0; i < Math.min(ringsLeft, 10); i++) {
-    ctx.strokeStyle = '#ff9f1c';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(22 + i * 18, hy + lh * 5 + 6, 6, 0, Math.PI * 2);
-    ctx.stroke();
-  }
+
 
   // HUD: smaller and tighter on narrow phone screens
   const s = cur();
@@ -1767,6 +1761,15 @@ function drawGame() {
   ctx.fillText('Target: ' + s.target, 12, hy + lh * 2);
   ctx.fillText('Score: ' + score, 12, hy + lh * 3);
   ctx.fillText('Rings left: ' + ringsLeft, 12, hy + lh * 4);
+
+  // Rings left to throw, shown as a row under the stats
+  for (let i = 0; i < Math.min(ringsLeft, 10); i++) {
+    ctx.strokeStyle = '#ff9f1c';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(22 + i * 18, hy + lh * 5 + 6, 6, 0, Math.PI * 2);
+    ctx.stroke();
+  }
 
   if (state === 'playing') {
     drawButton(getGameMenuButton());
