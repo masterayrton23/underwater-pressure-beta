@@ -98,7 +98,7 @@ const STAGES = [
     hazards: { corals: 2, sharks: 0, sharkSpeed: 0,    dolphins: 1 }
   },
   {
-    name: 'Stage 2: Deep Current', target: 80, time: 80, rings: 9, push: 0.06, wobble: 0.5,
+    name: 'Stage 2: Messy Ocean', target: 80, time: 80, rings: 9, push: 0.06, wobble: 0.5,
     posts: [
       { x: 0.31, amp: 0.05,  speed: 0.02, phase: 0 },
       { x: 0.69, amp: 0.05,  speed: 0.02, phase: 2 }
@@ -106,7 +106,7 @@ const STAGES = [
     hazards: { corals: 3, sharks: 1, sharkSpeed: 0.05, dolphins: 1 }
   },
   {
-    name: 'Stage 3: Pressure Zone', target: 120, time: 70, rings: 8, push: 0.08, wobble: 0.7,
+    name: 'Stage 3: Bikini Bottom', target: 120, time: 70, rings: 8, push: 0.08, wobble: 0.7,
     posts: [
       { x: 0.25, amp: 0.075, speed: 0.03, phase: 0 },
       { x: 0.50, amp: 0,     speed: 0,    phase: 0 },
@@ -115,6 +115,32 @@ const STAGES = [
     hazards: { corals: 4, sharks: 2, sharkSpeed: 0.08, dolphins: 2 }
   }
 ];
+
+// Look and feel for each stage
+const THEMES = {
+  underwater: { top: '#0a4a6e', bottom: '#03243a', ray: '255,255,255', floor: '#c9a66b', floorEdge: '#b08d55', bubble: 'rgba(255,255,255,0.25)' },
+  messy:      { top: '#4d5b2e', bottom: '#1c1f12', ray: '200,220,120', floor: '#5a4630', floorEdge: '#43331f', bubble: 'rgba(200,220,150,0.22)' },
+  bikini:     { top: '#3ec9ff', bottom: '#0a7fc4', ray: '255,255,220', floor: '#f2d28a', floorEdge: '#d9b66a', bubble: 'rgba(255,255,255,0.35)' }
+};
+const STAGE_INFO = [
+  { theme: 'underwater', tagline: 'Clear blue water and coral reefs' },
+  { theme: 'messy',      tagline: 'Murky water full of floating trash' },
+  { theme: 'bikini',     tagline: 'Bright sandy town under the sea' }
+];
+
+// Progress is saved in the browser, so players keep their unlocked stages
+function loadProgress() {
+  try {
+    const v = JSON.parse(localStorage.getItem('up_progress'));
+    if (Array.isArray(v) && v.length === STAGES.length) return v;
+  } catch (e) { /* ignore */ }
+  return STAGES.map(() => false);
+}
+function saveProgress() {
+  try { localStorage.setItem('up_progress', JSON.stringify(completed)); } catch (e) { /* ignore */ }
+}
+let completed = loadProgress();
+function isUnlocked(i) { return i === 0 || completed[i - 1]; }
 
 // Volume levels. Index 0 is silent.
 const VOLUME_LEVELS = [0, 0.35, 1];
@@ -438,11 +464,22 @@ function throwRing(tapX) {
 }
 
 // Taps on overlay screens are ignored briefly so players don't skip past them
+function selectStage(i) {
+  if (!isUnlocked(i)) {
+    bubble(160, 120, 0.15);   // low tone for a locked stage
+    return;
+  }
+  stageIdx = i;
+  baseBeta = null; baseGamma = null;
+  startStage();
+}
+
 function handleAction(tapX) {
   if (state === 'stageClear' || state === 'timeUp' || state === 'outOfRings' || state === 'win') {
     if (performance.now() - stateSince < 800) return;
     if (state === 'stageClear') nextStage();
-    else startGame();
+    else if (state === 'win') setState('stageSelect');
+    else startStage();
     return;
   }
   throwRing(tapX);
@@ -452,7 +489,7 @@ function handleAction(tapX) {
 function getMenuButtons() {
   const bw = Math.min(W * 0.7, 300), bh = 50, x = W / 2 - bw / 2;
   const items = [
-    { label: 'Play Game', action: () => { bubble(520, 760, 0.08); startGame(); } },
+    { label: 'Play Game', action: () => { bubble(520, 760, 0.08); setState('stageSelect'); } },
     { label: 'How to Play', action: () => { bubble(520, 760, 0.08); setState('instructions'); } },
     { label: 'Credits', action: () => { bubble(520, 760, 0.08); setState('credits'); } },
     { label: 'Volume: ' + VOLUME_NAMES[volumeIdx],
@@ -493,6 +530,14 @@ function getOverlayMenuButton() {
 }
 
 function handlePointer(x, y) {
+  if (state === 'stageSelect') {
+    for (const c of getStageCards()) {
+      if (inRect(c, x, y)) { selectStage(c.index); return; }
+    }
+    const back = getBackButton();
+    if (inRect(back, x, y)) back.action();
+    return;
+  }
   // The menu buttons are checked first, so tapping them doesn't also throw a ring
   if (state === 'playing' && inRect(getGameMenuButton(), x, y)) {
     getGameMenuButton().action();
@@ -582,6 +627,11 @@ function update(dt) {
 
   updateHazards(dt);
   computePosts();
+  trash.forEach(tr => {
+    tr.fx += Math.sin(t * 0.01 + tr.phase) * 0.0004;
+    tr.fy -= 0.00015;
+    if (tr.fy < -0.05) tr.fy = 0.75;
+  });
 
   // Audio levels: music plays on menus and between stages and fades out during play.
   // The water hiss runs all the time.
@@ -653,6 +703,8 @@ function update(dt) {
       bubble(500, 1200, 0.2);
       if (score >= s.target) {
         rings = [];
+        completed[stageIdx] = true;
+        saveProgress();
         if (stageIdx === STAGES.length - 1) {
           setState('win');
           bubble(500, 900, 0.2);
@@ -871,10 +923,103 @@ function drawOverlay(lines) {
 }
 
 // ---------- Drawing ----------
+// ---------- Stage scenery ----------
+const mudClumps = [];
+for (let i = 0; i < 7; i++) mudClumps.push({ fx: 0.03 + i * 0.14 + Math.random() * 0.05, r: 16 + Math.random() * 14 });
+
+const trash = [];
+for (let i = 0; i < 9; i++) {
+  trash.push({ fx: Math.random(), fy: Math.random() * 0.7, kind: ['bottle', 'bag', 'can'][i % 3],
+               rot: Math.random() * 1.2 - 0.6, phase: Math.random() * 6 });
+}
+
+function drawMud(m, floorY) {
+  ctx.fillStyle = '#3f3220';
+  ctx.beginPath();
+  ctx.ellipse(m.fx * W, floorY + 4, m.r, m.r * 0.45, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawTrash(tr) {
+  ctx.save();
+  ctx.translate(tr.fx * W, tr.fy * H);
+  ctx.rotate(tr.rot + Math.sin(t * 0.01 + tr.phase) * 0.2);
+  if (tr.kind === 'bottle') {
+    ctx.fillStyle = 'rgba(140,210,170,0.55)';
+    ctx.fillRect(-7, -14, 14, 28);
+    ctx.fillRect(-3, -20, 6, 7);
+  } else if (tr.kind === 'bag') {
+    ctx.fillStyle = 'rgba(235,235,240,0.5)';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 14, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.fillStyle = '#9aa3a8';
+    ctx.fillRect(-8, -11, 16, 22);
+    ctx.fillStyle = '#c9d1d5';
+    ctx.fillRect(-8, -11, 16, 4);
+  }
+  ctx.restore();
+}
+
+// Pineapple house from Bikini Bottom
+function drawPineapple(x, floorY, S) {
+  const w = 30 * S, h = 56 * S;
+  ctx.save();
+  ctx.translate(x, floorY);
+  ctx.fillStyle = '#3f9a3a';
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.3, -h); ctx.lineTo(-w * 0.9, -h * 1.35); ctx.lineTo(0, -h * 1.05);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(w * 0.3, -h); ctx.lineTo(w * 0.9, -h * 1.35); ctx.lineTo(0, -h * 1.05);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#f5c518';
+  ctx.beginPath(); ctx.ellipse(0, -h / 2, w, h / 2, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.save();
+  ctx.beginPath(); ctx.ellipse(0, -h / 2, w, h / 2, 0, 0, Math.PI * 2); ctx.clip();
+  ctx.strokeStyle = 'rgba(120,80,0,0.35)';
+  ctx.lineWidth = 1.5;
+  for (let i = -4; i <= 4; i++) {
+    ctx.beginPath(); ctx.moveTo(i * w * 0.3 - h, -h); ctx.lineTo(i * w * 0.3 + h, 0); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(i * w * 0.3 + h, -h); ctx.lineTo(i * w * 0.3 - h, 0); ctx.stroke();
+  }
+  ctx.restore();
+  ctx.fillStyle = '#6b3e1e';
+  ctx.fillRect(-w * 0.2, -h * 0.3, w * 0.4, h * 0.3);
+  ctx.fillStyle = '#9fe3ff';
+  ctx.fillRect(w * 0.2, -h * 0.7, w * 0.35, h * 0.18);
+  ctx.restore();
+}
+
+// Rock house from Bikini Bottom
+function drawRockHouse(x, floorY, S) {
+  const w = 40 * S, h = 40 * S;
+  ctx.save();
+  ctx.translate(x, floorY);
+  ctx.fillStyle = '#8a8f96';
+  ctx.beginPath(); ctx.ellipse(0, -h * 0.4, w, h * 0.6, 0, Math.PI, 0); ctx.fill();
+  ctx.fillStyle = '#3b2f25';
+  ctx.fillRect(-w * 0.25, -h * 0.3, w * 0.5, h * 0.3);
+  ctx.restore();
+}
+
+function drawBikiniTown(floorY, S) {
+  ctx.fillStyle = '#e8c275';
+  ctx.beginPath(); ctx.ellipse(W * 0.3, floorY + 6, W * 0.35, 28 * S, 0, 0, Math.PI * 2); ctx.fill();
+  drawPineapple(W * 0.1, floorY + 2, S);
+  drawPineapple(W * 0.62, floorY + 2, S);
+  drawRockHouse(W * 0.9, floorY + 2, S);
+}
+
 function drawBackground() {
+  const inGame = state === 'playing' || OVERLAY_STATES.includes(state);
+  const themeName = inGame ? STAGE_INFO[stageIdx].theme : 'underwater';
+  const th = THEMES[themeName];
+
   const g = ctx.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, '#0a4a6e');
-  g.addColorStop(1, '#03243a');
+  g.addColorStop(0, th.top);
+  g.addColorStop(1, th.bottom);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
 
@@ -882,7 +1027,7 @@ function drawBackground() {
   rays.forEach(r => {
     const xTop = r.fx * W + Math.sin(t * 0.005 + r.phase) * 20;
     const wb = r.w * W;
-    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.fillStyle = 'rgba(' + th.ray + ',0.06)';
     ctx.beginPath();
     ctx.moveTo(xTop - 4, 0);
     ctx.lineTo(xTop + 4, 0);
@@ -898,20 +1043,107 @@ function drawBackground() {
   const floorY = H - FLOOR_H;
   seaweeds.forEach(w => drawSeaweed(w, floorY));
 
-  // Sandy floor with decorative corals
-  ctx.fillStyle = '#c9a66b';
+  // Floor for this stage
+  ctx.fillStyle = th.floor;
   ctx.fillRect(0, floorY, W, FLOOR_H);
-  ctx.fillStyle = '#b08d55';
+  ctx.fillStyle = th.floorEdge;
   ctx.fillRect(0, floorY, W, 6);
-  decorCorals.forEach(c => drawDecorCoral(c, floorY + 2));
+
+  const S = hazardScale();
+  if (themeName === 'underwater') {
+    decorCorals.forEach(c => drawDecorCoral(c, floorY + 2));
+  } else if (themeName === 'messy') {
+    mudClumps.forEach(m => drawMud(m, floorY));
+    trash.forEach(drawTrash);
+    // Murky brown tint over the water
+    ctx.fillStyle = 'rgba(60,50,20,0.18)';
+    ctx.fillRect(0, 0, W, H);
+  } else if (themeName === 'bikini') {
+    drawBikiniTown(floorY, S);
+  }
 
   // Bubbles rising
-  ctx.fillStyle = 'rgba(255,255,255,0.25)';
+  ctx.fillStyle = th.bubble;
   bubbles.forEach(b => {
     ctx.beginPath();
     ctx.arc(b.fx * W, b.y, b.r, 0, Math.PI * 2);
     ctx.fill();
   });
+}
+
+// ---------- Stage select ----------
+function getStageCards() {
+  const cw = Math.min(W * 0.86, 460), ch = 100, x = W / 2 - cw / 2;
+  return STAGES.map((s, i) => ({ x, y: H * 0.2 + i * (ch + 18), w: cw, h: ch, index: i }));
+}
+
+function drawLock(x, y) {
+  ctx.save();
+  ctx.strokeStyle = '#ffd166';
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(x, y - 6, 8, Math.PI, 0); ctx.stroke();
+  ctx.fillStyle = '#ffd166';
+  drawRoundRect(x - 11, y - 2, 22, 18, 4);
+  ctx.fill();
+  ctx.fillStyle = '#5a4300';
+  ctx.beginPath(); ctx.arc(x, y + 5, 2.5, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function drawCheck(x, y) {
+  ctx.save();
+  ctx.strokeStyle = '#7CFC9A';
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x - 10, y); ctx.lineTo(x - 3, y + 7); ctx.lineTo(x + 10, y - 8);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawStageCard(c) {
+  const s = STAGES[c.index];
+  const info = STAGE_INFO[c.index];
+  const th = THEMES[info.theme];
+  const unlocked = isUnlocked(c.index);
+  const done = completed[c.index];
+
+  ctx.fillStyle = 'rgba(6,31,46,0.8)';
+  drawRoundRect(c.x, c.y, c.w, c.h, 16);
+  ctx.fill();
+  ctx.strokeStyle = done ? '#7CFC9A' : '#8ecae6';
+  ctx.lineWidth = 2;
+  drawRoundRect(c.x, c.y, c.w, c.h, 16);
+  ctx.stroke();
+
+  // Color strip showing the stage's look
+  ctx.fillStyle = th.top;
+  ctx.fillRect(c.x + 8, c.y + 12, 8, c.h - 24);
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = unlocked ? '#fff' : 'rgba(255,255,255,0.4)';
+  ctx.font = '600 ' + fs(20) + 'px Fredoka, Arial, sans-serif';
+  ctx.fillText(s.name, c.x + 28, c.y + 36);
+  ctx.fillStyle = unlocked ? '#ffd166' : 'rgba(255,209,102,0.4)';
+  ctx.font = '500 ' + fs(15) + 'px Fredoka, Arial, sans-serif';
+  ctx.fillText(info.tagline, c.x + 28, c.y + 60);
+  ctx.fillStyle = unlocked ? '#cfeaf7' : 'rgba(207,234,247,0.4)';
+  ctx.font = '500 ' + fs(14) + 'px Fredoka, Arial, sans-serif';
+  ctx.fillText('Target ' + s.target + '  ·  ' + s.time + ' s  ·  ' + s.rings + ' rings', c.x + 28, c.y + 82);
+
+  const ix = c.x + c.w - 36, iy = c.y + c.h / 2;
+  if (!unlocked) drawLock(ix, iy);
+  else if (done) drawCheck(ix, iy);
+}
+
+function drawStageSelect() {
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#fff';
+  ctx.font = '700 ' + fs(38) + 'px Fredoka, Arial, sans-serif';
+  ctx.fillText('Choose a Stage', W / 2, H * 0.12);
+  getStageCards().forEach(drawStageCard);
+  ctx.textAlign = 'left';
+  drawButton(getBackButton());
 }
 
 function drawMenu() {
@@ -998,7 +1230,7 @@ function getInstructions() {
     ['Throwing', 'Tap where you want the ring to go. You can throw again after a short pause.'],
     ['Steering', 'Tilt or move your phone to push rings. Tilt forward to lift them. On a computer, use the arrow keys or WASD.'],
     ['Scoring', `Each ring that drops over a post scores ${POINTS_PER_TOSS} points.`],
-    ['Passing a stage', 'Reach the target score before time runs out and before you run out of rings. ' + stageLines],
+    ['Passing a stage', 'Reach the target score before time runs out and before you run out of rings. Beat a stage to unlock the next one. ' + stageLines],
     ['Underwater hazards', 'Coral bounces rings away. A shark snatches any ring it touches. A dolphin boosts rings upward. Later stages add more hazards and faster sharks.'],
     ['Tip', 'Watch the sharks before you throw, and use a dolphin to get a ring higher.']
   ];
@@ -1134,11 +1366,11 @@ function drawGame() {
   if (state === 'stageClear') {
     drawOverlay([['Stage Clear!', 44], ['Tap to continue', 22]]);
   } else if (state === 'timeUp') {
-    drawOverlay([['Time Up!', 44], ['Score ' + score + ' of ' + s.target, 22], ['Tap to restart from Stage 1', 22]]);
+    drawOverlay([['Time Up!', 44], ['Score ' + score + ' of ' + s.target, 22], ['Tap to retry this stage', 22]]);
   } else if (state === 'outOfRings') {
-    drawOverlay([['Out of rings!', 44], ['Score ' + score + ' of ' + s.target, 22], ['Tap to restart from Stage 1', 22]]);
+    drawOverlay([['Out of rings!', 44], ['Score ' + score + ' of ' + s.target, 22], ['Tap to retry this stage', 22]]);
   } else if (state === 'win') {
-    drawOverlay([['You beat all stages!', 40], ['Tap to play again', 22]]);
+    drawOverlay([['You beat all stages!', 40], ['Tap to choose a stage', 22]]);
   }
 
   if (OVERLAY_STATES.includes(state)) drawButton(getOverlayMenuButton());
@@ -1149,6 +1381,7 @@ function draw() {
   if (state === 'menu') { drawMenu(); return; }
   if (state === 'credits') { drawCredits(); return; }
   if (state === 'instructions') { drawInstructions(); return; }
+  if (state === 'stageSelect') { drawStageSelect(); return; }
   drawGame();
 }
 
