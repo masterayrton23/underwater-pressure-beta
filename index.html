@@ -153,7 +153,7 @@ function isUnlocked(i) { return i === 0 || completed[i - 1]; }
 const DIFFICULTIES = [
   { name: 'Easy',   targetMul: 0.8,  timeMul: 1.25, ringsAdd: 3,  pushMul: 1.1,  wobbleMul: 0.7, sharkMul: 0.5, sharkSpeedMul: 0.7, coralAdd: -1, dolphinAdd: 1 },
   { name: 'Normal', targetMul: 1,    timeMul: 1,    ringsAdd: 0,  pushMul: 1,    wobbleMul: 1,   sharkMul: 1,   sharkSpeedMul: 1,   coralAdd: 0,  dolphinAdd: 0 },
-  { name: 'Challenging', targetMul: 1.05, timeMul: 1, ringsAdd: 0, pushMul: 1, wobbleMul: 1.1, sharkMul: 1, sharkSpeedMul: 1.1, coralAdd: 0, dolphinAdd: 1 }
+  { name: 'Challenging', targetMul: 1.05, timeMul: 1, ringsAdd: 0, pushMul: 1, wobbleMul: 1.1, sharkMul: 0.5, sharkSpeedMul: 1, coralAdd: -1, dolphinAdd: 1 }
 ];
 
 function levelName(i) { return DIFFICULTIES[STAGE_INFO[i].level].name; }
