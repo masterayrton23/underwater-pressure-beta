@@ -114,7 +114,7 @@ const STAGES = [
     hazards: { corals: 3, sharks: 1, sharkSpeed: 0.05, dolphins: 1 }
   },
   {
-    name: 'Stage 3: Bikini Bottom', target: 60, time: 90, rings: 10, push: 0.08, wobble: 0.7,
+    name: 'Stage 3: Bikini Bottom', target: 60, time: 90, rings: 10, push: 0.08, wobble: 0.35,
     posts: [
       { x: 0.25, amp: 0, speed: 0.03, phase: 0 },
       { x: 0.75, amp: 0, speed: 0.03, phase: 3 }
@@ -653,7 +653,8 @@ function getResumeButton() {
 // Directional pad on the bottom-left. Left and right move the ring holder, or push rings in the air.
 // Up and down set the throw power. Hold a button to keep it pressed.
 function getPadButtons() {
-  const cx = 62, cy = H - 130, s = 36;
+  const sm = W < 420;
+  const cx = sm ? 50 : 62, cy = H - (sm ? 118 : 130), s = sm ? 28 : 36;
   return [
     { dir: 'up',    x: cx - s / 2,     y: cy - s - 18, w: s, h: s },
     { dir: 'down',  x: cx - s / 2,     y: cy + 18,     w: s, h: s },
@@ -688,7 +689,8 @@ function drawArrowButton(b) {
 
 // Throw button on the bottom-right
 function getThrowButton() {
-  return { x: W - 116, y: H - 170, w: 84, h: 84 };
+  const d = W < 420 ? 68 : 84;
+  return { x: W - d - 20, y: H - d - 86, w: d, h: d };
 }
 
 function drawThrowButton() {
@@ -905,13 +907,16 @@ window.addEventListener('keyup', e => {
   if (e.key === 'ArrowDown' || e.key === 's') keys.down = false;
 });
 
+// Ignore tiny tilts from a steady hand
+function deadZone(v) { return Math.abs(v) < 0.08 ? 0 : v; }
+
 // Tilt left/right (gamma) and forward/back (beta), measured from the starting position
 window.addEventListener('deviceorientation', e => {
   if (e.gamma == null || e.beta == null) return;
   if (baseBeta === null) { baseBeta = e.beta; baseGamma = e.gamma; }
   gyroOn = true;
-  tiltX = Math.max(-1, Math.min(1, (e.gamma - baseGamma) / 30));
-  tiltY = Math.max(-1, Math.min(1, (e.beta - baseBeta) / 30));
+  tiltX = deadZone(Math.max(-1, Math.min(1, (e.gamma - baseGamma) / 45)));
+  tiltY = deadZone(Math.max(-1, Math.min(1, (e.beta - baseBeta) / 45)));
 });
 
 // Quick movement in any direction (gravity is already removed from these values)
@@ -998,13 +1003,13 @@ function update(dt) {
     // Tilting forward lifts the ring. Arrow keys or W/A/S/D do the same on a computer.
     let sideForce = tiltX * s.push;
     let upForce = -tiltY * s.push;
-    sideForce += accelX * 0.02;
-    upForce   -= accelY * 0.02;
+    sideForce += (Math.abs(accelX) < 0.6 ? 0 : accelX) * 0.01;
+    upForce   -= (Math.abs(accelY) < 0.6 ? 0 : accelY) * 0.01;
     if (keys.left)  sideForce -= s.push * 1.5;
     if (keys.right) sideForce += s.push * 1.5;
     if (keys.up)    upForce -= s.push * 1.5;
     if (keys.down)  upForce += s.push * 1.5;
-    sideForce += Math.sin(t * 0.02 + i) * s.wobble * 0.04;
+    sideForce += Math.sin(t * 0.02 + i) * s.wobble * 0.02;
 
     r.vx += sideForce * k;
     r.vy += upForce * k;
@@ -1016,16 +1021,23 @@ function update(dt) {
     r.y += r.vy;
 
     // Score: ring drops over a post. A near miss shows "Close!".
-    const catchRange = 16 * k;
+    const catchRange = 22;
     let scored = false;
     let scoredPost = null;
     let scoredIdx = -1;
+    // Just above a pole, gently guide a falling ring onto it
+    for (const p of posts) {
+      const gap = p.x - r.x;
+      if (r.vy > 0 && r.y < p.top && r.y > p.top - 30 && Math.abs(gap) < 26) {
+        r.vx += gap * 0.08;
+      }
+    }
     for (let pi = 0; pi < posts.length; pi++) {
       const p = posts[pi];
       if (r.prevY < p.top && r.y >= p.top && r.vy > 0) {
         const dx = Math.abs(r.x - p.x);
         if (dx < catchRange) { scored = true; scoredPost = p; scoredIdx = pi; break; }
-        if (dx < 34 * k && !r.nearShown) {
+        if (dx < 40 && !r.nearShown) {
           r.nearShown = true;
           addFloat(p.x, p.top - 24, 'Close!', '#ffd166');
         }
@@ -1736,22 +1748,25 @@ function drawGame() {
   // Rings left to throw, shown in the top-right corner
   for (let i = 0; i < Math.min(ringsLeft, 10); i++) {
     ctx.strokeStyle = '#ff9f1c';
-    ctx.lineWidth = 4;
+    ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.arc(W - 26 - i * 24, 64, 9, 0, Math.PI * 2);
+    ctx.arc(22 + i * 18, hy + lh * 5 + 6, 6, 0, Math.PI * 2);
     ctx.stroke();
   }
 
-  // HUD
+  // HUD: smaller and tighter on narrow phone screens
   const s = cur();
+  const sm = W < 420;
+  const lh = sm ? 20 : 25;
+  const hy = sm ? 24 : 35;
   ctx.fillStyle = '#fff';
-  ctx.font = '600 ' + fs(22) + 'px Fredoka, Arial, sans-serif';
-  ctx.fillText(s.name + '  (' + levelName(stageIdx) + ')', 20, 35);
-  ctx.font = '500 ' + fs(19) + 'px Fredoka, Arial, sans-serif';
-  ctx.fillText('Time: ' + Math.ceil(timeLeft), 20, 65);
-  ctx.fillText('Target Score: ' + s.target, 20, 90);
-  ctx.fillText('Score: ' + score, 20, 115);
-  ctx.fillText('Rings left: ' + ringsLeft, 20, 140);
+  ctx.font = '600 ' + (sm ? 15 : fs(22)) + 'px Fredoka, Arial, sans-serif';
+  ctx.fillText(s.name + '  (' + levelName(stageIdx) + ')', 12, hy);
+  ctx.font = '500 ' + (sm ? 13 : fs(19)) + 'px Fredoka, Arial, sans-serif';
+  ctx.fillText('Time: ' + Math.ceil(timeLeft), 12, hy + lh);
+  ctx.fillText('Target: ' + s.target, 12, hy + lh * 2);
+  ctx.fillText('Score: ' + score, 12, hy + lh * 3);
+  ctx.fillText('Rings left: ' + ringsLeft, 12, hy + lh * 4);
 
   if (state === 'playing') {
     drawButton(getGameMenuButton());
