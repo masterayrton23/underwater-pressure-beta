@@ -98,7 +98,7 @@ avatar.src = 'avatar.png';       // upload avatar.png next to index.html
 //  hazards: corals (bounce rings away), sharks (snatch rings), dolphins (boost rings)
 const STAGES = [
   {
-    name: 'Stage 1: Underwater World', target: 50, time: 90, rings: 10, push: 0.04, wobble: 0.3,
+    name: 'Stage 1: Underwater World', target: 50, time: 90, rings: 12, push: 0.04, wobble: 0.3,
     posts: [
       { x: 0.35, amp: 0,     speed: 0,    phase: 0 },
       { x: 0.65, amp: 0,     speed: 0,    phase: 0 }
@@ -106,7 +106,7 @@ const STAGES = [
     hazards: { corals: 2, sharks: 0, sharkSpeed: 0,    dolphins: 1 }
   },
   {
-    name: 'Stage 2: Messy Ocean', target: 80, time: 80, rings: 9, push: 0.06, wobble: 0.5,
+    name: 'Stage 2: Messy Ocean', target: 80, time: 80, rings: 12, push: 0.06, wobble: 0.5,
     posts: [
       { x: 0.31, amp: 0,  speed: 0.02, phase: 0 },
       { x: 0.69, amp: 0,  speed: 0.02, phase: 2 }
@@ -114,10 +114,9 @@ const STAGES = [
     hazards: { corals: 3, sharks: 1, sharkSpeed: 0.05, dolphins: 1 }
   },
   {
-    name: 'Stage 3: Bikini Bottom', target: 120, time: 70, rings: 8, push: 0.08, wobble: 0.7,
+    name: 'Stage 3: Bikini Bottom', target: 120, time: 70, rings: 10, push: 0.08, wobble: 0.7,
     posts: [
       { x: 0.25, amp: 0, speed: 0.03, phase: 0 },
-      { x: 0.50, amp: 0,     speed: 0,    phase: 0 },
       { x: 0.75, amp: 0, speed: 0.03, phase: 3 }
     ],
     hazards: { corals: 4, sharks: 2, sharkSpeed: 0.08, dolphins: 2 }
@@ -154,7 +153,7 @@ function isUnlocked(i) { return i === 0 || completed[i - 1]; }
 const DIFFICULTIES = [
   { name: 'Easy',   targetMul: 0.8,  timeMul: 1.25, ringsAdd: 3,  pushMul: 1.1,  wobbleMul: 0.7, sharkMul: 0.5, sharkSpeedMul: 0.7, coralAdd: -1, dolphinAdd: 1 },
   { name: 'Normal', targetMul: 1,    timeMul: 1,    ringsAdd: 0,  pushMul: 1,    wobbleMul: 1,   sharkMul: 1,   sharkSpeedMul: 1,   coralAdd: 0,  dolphinAdd: 0 },
-  { name: 'Hard',   targetMul: 1.2,  timeMul: 0.85, ringsAdd: -2, pushMul: 0.95, wobbleMul: 1.3, sharkMul: 1.5, sharkSpeedMul: 1.3, coralAdd: 1,  dolphinAdd: 0 }
+  { name: 'Challenging', targetMul: 1.05, timeMul: 1, ringsAdd: 0, pushMul: 1, wobbleMul: 1.1, sharkMul: 1, sharkSpeedMul: 1.1, coralAdd: 0, dolphinAdd: 1 }
 ];
 
 function levelName(i) { return DIFFICULTIES[STAGE_INFO[i].level].name; }
@@ -1577,7 +1576,7 @@ function getInstructions() {
   return [
     ['Goal', 'Land rings over the posts to reach the target score before time runs out. Then move on to the next stage.'],
     ['Stage select', 'Tap Play Game, then choose a stage. Stage 1 is open from the start. Beat a stage to unlock the next one. Locked stages show a padlock. Use Reset Progress to start over, tapping twice to confirm.'],
-    ['Difficulty', 'Each stage has its own difficulty. Stage 1 is Easy, Stage 2 is Normal, and Stage 3 is Hard. Easy has a lower target, more time, more rings, and fewer hazards. Hard is the opposite. The poles stay in the same place on every stage.'],
+    ['Difficulty', 'Each stage has its own difficulty. Stage 1 is Easy, Stage 2 is Normal, and Stage 3 is Challenging. Easy has a lower target, more time, more rings, and fewer hazards. Challenging is a step up from Normal. The poles stay in the same place on every stage.'],
     ['Stages', stageList],
     ['Messy Ocean', 'Murky water with floating trash, more sharks, and faster currents.'],
     ['Bikini Bottom', 'A sandy town under the sea with pineapple and rock houses. The busiest stage, with the most sharks and dolphins.'],
