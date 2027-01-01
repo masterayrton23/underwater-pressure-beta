@@ -59,6 +59,9 @@ const SHARK_R = 40;            // base size of a shark (collision radius)
 const DOLPHIN_R = 34;          // base size of a dolphin (collision radius)
 const DOLPHIN_PERIOD = 7;      // seconds for a dolphin to cross the screen
 
+const MUSIC_BASE = 0.3;        // background music volume at the High setting (keep it low)
+const AMBIENCE_BASE = 0.12;    // underwater water sound at the High setting
+
 // Credits shown on the Credits screen. Replace the bracketed parts with your names.
 const CREDITS = [
   ['Underwater Pressure', 28],
@@ -66,6 +69,7 @@ const CREDITS = [
   ['Created by [Your Name]', 18],
   ['Team: [Team Member Names]', 18],
   ['Beta rebuild in HTML5 and JavaScript', 16],
+  ['Background music: [Track name and artist]', 16],
   ['Font: Fredoka (Google Fonts)', 16],
   ['Thank you for playing!', 20]
 ];
@@ -110,7 +114,7 @@ const VOLUME_NAMES = ['Off', 'Low', 'High'];
 let volumeIdx = 1;
 
 // ---------- State ----------
-let state = 'menu';    // menu | credits | playing | stageClear | timeUp | outOfRings | win
+let state = 'menu';    // menu | credits | instructions | playing | stageClear | timeUp | outOfRings | win
 let stateSince = 0;
 let stageIdx = 0, score = 0, timeLeft = 0, ringsLeft = 0;
 let rings = [];        // rings currently in the air
@@ -126,6 +130,102 @@ let gyroOn = false, gyroAsked = false;
 let tiltX = 0, tiltY = 0;       // phone tilt, -1 to 1 on each axis
 let accelX = 0, accelY = 0;     // quick phone movement, from the motion sensor
 let baseBeta = null, baseGamma = null;  // starting position, set when the game starts
+
+// ---------- Logo ----------
+const logo = new Image();
+logo.src = 'logo.png';          // upload logo.png next to index.html
+
+// ---------- Background music ----------
+const music = new Audio('music.mp3');   // upload music.mp3 next to index.html
+music.loop = true;
+let musicCur = 0;               // current music volume, eased toward its target
+
+// ---------- Water sound (generated in the browser) ----------
+let audioCtx = null, noiseBuf = null, ambGain = null;
+
+// Browsers only allow sound after the player taps or presses a key.
+// This runs on the first tap or key press and starts the water ambience and music.
+function ensureAudio() {
+  try {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      noiseBuf = makeNoiseBuffer();
+      ambGain = audioCtx.createGain();
+      ambGain.gain.value = 0;
+      ambGain.connect(audioCtx.destination);
+      startAmbience();
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  } catch (e) { /* sound is optional */ }
+  music.play().catch(() => {});
+}
+
+function makeNoiseBuffer() {
+  const len = audioCtx.sampleRate * 2;
+  const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  return buf;
+}
+
+// Looping underwater hiss that slowly swells and fades
+function startAmbience() {
+  const src = audioCtx.createBufferSource();
+  src.buffer = noiseBuf;
+  src.loop = true;
+  const lp = audioCtx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.value = 500;
+  const lfo = audioCtx.createOscillator();
+  lfo.frequency.value = 0.15;
+  const lfoGain = audioCtx.createGain();
+  lfoGain.gain.value = 300;
+  lfo.connect(lfoGain);
+  lfoGain.connect(lp.frequency);
+  src.connect(lp);
+  lp.connect(ambGain);
+  src.start();
+  lfo.start();
+}
+
+// A short water splash (noise burst)
+function splash(strength = 1, dur = 0.25) {
+  const level = VOLUME_LEVELS[volumeIdx];
+  if (!audioCtx || level <= 0) return;
+  const now = audioCtx.currentTime;
+  const src = audioCtx.createBufferSource();
+  src.buffer = noiseBuf;
+  const bp = audioCtx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.value = 900;
+  bp.Q.value = 0.8;
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(0.5 * strength * level, now);
+  g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+  src.connect(bp);
+  bp.connect(g);
+  g.connect(audioCtx.destination);
+  src.start(now, Math.random() * 1.5);
+  src.stop(now + dur);
+}
+
+// A bubble chirp (pitch slides from f1 to f2)
+function bubble(f1 = 350, f2 = 900, dur = 0.18) {
+  const level = VOLUME_LEVELS[volumeIdx];
+  if (!audioCtx || level <= 0) return;
+  const now = audioCtx.currentTime;
+  const o = audioCtx.createOscillator();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(f1, now);
+  o.frequency.exponentialRampToValueAtTime(f2, now + dur);
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(0.12 * level, now);
+  g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+  o.connect(g);
+  g.connect(audioCtx.destination);
+  o.start(now);
+  o.stop(now + dur);
+}
 
 // ---------- Underwater scenery (background only) ----------
 function makeFish(anywhere) {
@@ -199,26 +299,6 @@ function resize() {
   canvas.height = H;
   HOLDER.x = W / 2;
   HOLDER.y = H - 60;
-}
-
-// ---------- Sound (generated in the browser, no files needed) ----------
-let audioCtx = null;
-function beep(freq, dur, type = 'sine') {
-  const level = VOLUME_LEVELS[volumeIdx];
-  if (level <= 0) return;
-  try {
-    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-    const o = audioCtx.createOscillator();
-    const g = audioCtx.createGain();
-    o.type = type;
-    o.frequency.value = freq;
-    g.gain.setValueAtTime(0.15 * level, audioCtx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
-    o.connect(g);
-    g.connect(audioCtx.destination);
-    o.start();
-    o.stop(audioCtx.currentTime + dur);
-  } catch (e) { /* sound is optional */ }
 }
 
 // ---------- Setup helpers ----------
@@ -339,10 +419,12 @@ function throwRing(tapX) {
     vx: (tapX - HOLDER.x) / (70 * k),
     vy: THROW_UP,
     prevY: HOLDER.y,
-    cool: 0
+    cool: 0,
+    bounceCool: 0
   });
   ringsLeft--;
-  beep(300, 0.08, 'triangle');
+  splash(0.6, 0.2);
+  bubble(300, 600, 0.12);
 }
 
 // Taps on overlay screens are ignored briefly so players don't skip past them
@@ -360,14 +442,14 @@ function handleAction(tapX) {
 function getMenuButtons() {
   const bw = Math.min(W * 0.7, 300), bh = 54, x = W / 2 - bw / 2;
   return [
-    { label: 'Play Game', y: H * 0.45,
-      action: () => { beep(520, 0.06, 'triangle'); startGame(); } },
-    { label: 'How to Play', y: H * 0.45 + 74,
-      action: () => { beep(520, 0.06, 'triangle'); setState('instructions'); } },
-    { label: 'Credits', y: H * 0.45 + 148,
-      action: () => { beep(520, 0.06, 'triangle'); setState('credits'); } },
-    { label: 'Volume: ' + VOLUME_NAMES[volumeIdx], y: H * 0.45 + 222,
-      action: () => { volumeIdx = (volumeIdx + 1) % VOLUME_LEVELS.length; beep(520, 0.06, 'triangle'); } }
+    { label: 'Play Game', y: H * 0.47,
+      action: () => { bubble(520, 760, 0.08); startGame(); } },
+    { label: 'How to Play', y: H * 0.47 + 74,
+      action: () => { bubble(520, 760, 0.08); setState('instructions'); } },
+    { label: 'Credits', y: H * 0.47 + 148,
+      action: () => { bubble(520, 760, 0.08); setState('credits'); } },
+    { label: 'Volume: ' + VOLUME_NAMES[volumeIdx], y: H * 0.47 + 222,
+      action: () => { volumeIdx = (volumeIdx + 1) % VOLUME_LEVELS.length; bubble(520, 760, 0.08); } }
   ].map(b => ({ x, y: b.y, w: bw, h: bh, label: b.label, action: b.action }));
 }
 
@@ -396,12 +478,14 @@ function handlePointer(x, y) {
 
 canvas.addEventListener('pointerdown', e => {
   e.preventDefault();
+  ensureAudio();
   requestMotionPermission();
   const p = getPos(e);
   handlePointer(p.x, p.y);
 });
 
 window.addEventListener('keydown', e => {
+  ensureAudio();
   if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = true;
   if (e.key === 'ArrowRight' || e.key === 'd') keys.right = true;
   if (e.key === 'ArrowUp' || e.key === 'w') keys.up = true;
@@ -459,6 +543,17 @@ function update(dt) {
   updateHazards(dt);
   computePosts();
 
+  // Audio levels: music plays on menus and between stages and fades out during play.
+  // The water hiss runs all the time.
+  const level = VOLUME_LEVELS[volumeIdx];
+  const musicTarget = state === 'playing' ? 0 : MUSIC_BASE * level;
+  musicCur += (musicTarget - musicCur) * 0.05;
+  music.volume = Math.max(0, Math.min(1, musicCur));
+  if (ambGain) ambGain.gain.value = level * AMBIENCE_BASE * (state === 'playing' ? 1 : 0.6);
+  if (audioCtx && state === 'playing' && level > 0 && Math.random() < 0.004) {
+    bubble(200 + Math.random() * 300, 600 + Math.random() * 600, 0.2);
+  }
+
   if (state !== 'playing') return;
 
   timeLeft -= dt;
@@ -466,7 +561,7 @@ function update(dt) {
     timeLeft = 0;
     rings = [];
     setState('timeUp');
-    beep(200, 0.4, 'sawtooth');
+    bubble(300, 80, 0.6);
     return;
   }
 
@@ -478,6 +573,7 @@ function update(dt) {
   for (let i = rings.length - 1; i >= 0; i--) {
     const r = rings[i];
     if (r.cool > 0) r.cool--;
+    if (r.bounceCool > 0) r.bounceCool--;
 
     // Water pressure: tilting or moving the phone in any direction pushes the ring.
     // Tilting forward lifts the ring. Arrow keys or W/A/S/D do the same on a computer.
@@ -513,11 +609,19 @@ function update(dt) {
       rings.splice(i, 1);
       score += POINTS_PER_TOSS;
       flash = 20;
-      beep(660, 0.15);
+      splash(0.7, 0.3);
+      bubble(500, 1200, 0.2);
       if (score >= s.target) {
         rings = [];
-        if (stageIdx === STAGES.length - 1) { setState('win'); beep(880, 0.4); }
-        else { setState('stageClear'); beep(880, 0.4); }
+        if (stageIdx === STAGES.length - 1) {
+          setState('win');
+          bubble(500, 900, 0.2);
+          setTimeout(() => bubble(700, 1400, 0.25), 150);
+        } else {
+          setState('stageClear');
+          bubble(500, 900, 0.2);
+          setTimeout(() => bubble(700, 1400, 0.25), 150);
+        }
         return;
       }
       continue;
@@ -539,7 +643,10 @@ function update(dt) {
         }
         r.x = cx + nx * minDist;
         r.y = cy + ny * minDist;
-        beep(220, 0.05, 'triangle');
+        if (r.bounceCool === 0) {
+          splash(0.3, 0.12);
+          r.bounceCool = 12;
+        }
       }
     }
 
@@ -548,7 +655,8 @@ function update(dt) {
       const sx = sh.fx * W, sy = sh.fy * H;
       if (Math.hypot(r.x - sx, r.y - sy) < SHARK_R * S) {
         rings.splice(i, 1);
-        beep(140, 0.25, 'sawtooth');
+        splash(1.2, 0.5);
+        bubble(120, 60, 0.4);
         removed = true;
         break;
       }
@@ -562,7 +670,7 @@ function update(dt) {
         r.vy = -12;
         r.vx += 1.5 * k;
         r.cool = 40;
-        beep(500, 0.12, 'sine');
+        bubble(400, 1200, 0.3);
       }
     }
 
@@ -573,7 +681,7 @@ function update(dt) {
   // Out of rings with no rings in the air and the target not reached
   if (state === 'playing' && ringsLeft === 0 && rings.length === 0 && score < s.target) {
     setState('outOfRings');
-    beep(200, 0.4, 'sawtooth');
+    bubble(300, 80, 0.6);
   }
 }
 
@@ -766,14 +874,25 @@ function drawBackground() {
 }
 
 function drawMenu() {
+  // Logo at the top. If it hasn't loaded yet, show the title as text instead.
+  const lw = Math.min(W * 0.86, 620);
+  let logoBottom;
+  if (logo.complete && logo.naturalWidth) {
+    const lh = lw * logo.naturalHeight / logo.naturalWidth;
+    ctx.drawImage(logo, W / 2 - lw / 2, H * 0.06, lw, lh);
+    logoBottom = H * 0.06 + lh;
+  } else {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fff';
+    ctx.font = '700 ' + fs(46) + 'px Fredoka, Arial, sans-serif';
+    ctx.fillText('Underwater Pressure', W / 2, H * 0.2);
+    ctx.textAlign = 'left';
+    logoBottom = H * 0.2;
+  }
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#fff';
-  ctx.font = '700 ' + fs(46) + 'px Fredoka, Arial, sans-serif';
-  ctx.fillText('Underwater', W / 2, H * 0.2);
-  ctx.fillText('Pressure', W / 2, H * 0.2 + fs(46) * 1.15);
   ctx.fillStyle = '#ff9f1c';
   ctx.font = '600 ' + fs(18) + 'px Fredoka, Arial, sans-serif';
-  ctx.fillText('Beta Build', W / 2, H * 0.2 + fs(46) * 2.1);
+  ctx.fillText('Beta Build', W / 2, logoBottom + fs(18) * 1.6);
   ctx.textAlign = 'left';
   getMenuButtons().forEach(drawButton);
 }
@@ -791,72 +910,6 @@ function drawCredits() {
   });
   ctx.textAlign = 'left';
   drawButton(getBackButton());
-}
-
-function drawGame() {
-  const S = hazardScale();
-  const floorY = H - FLOOR_H;
-
-  // Hazards sit behind the posts and rings
-  hazards.corals.forEach(c => drawHazardCoral(c, S));
-  hazards.sharks.forEach(sh => drawShark(sh.fx * W, sh.fy * H, sh.dir, S));
-  hazards.dolphins.forEach(d => {
-    const pos = dolphinPos(d);
-    drawDolphin(pos.x, pos.y, S);
-  });
-
-  // Posts
-  posts.forEach(p => {
-    ctx.fillStyle = flash > 0 ? '#ffd166' : '#8b5a2b';
-    ctx.fillRect(p.x - 6, p.top, 12, floorY - p.top);
-    ctx.fillStyle = '#c98b4f';
-    ctx.beginPath();
-    ctx.arc(p.x, p.top, 8, 0, Math.PI * 2);
-    ctx.fill();
-  });
-
-  // Holder
-  ctx.fillStyle = '#8ecae6';
-  ctx.fillRect(HOLDER.x - 30, HOLDER.y + 10, 60, 12);
-
-  // Rings in the air
-  rings.forEach(r => drawRing(r.x, r.y, '#ff9f1c'));
-
-  // Rings left to throw, shown in the top-right corner
-  for (let i = 0; i < Math.min(ringsLeft, 10); i++) {
-    ctx.strokeStyle = '#ff9f1c';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.arc(W - 26 - i * 24, 64, 9, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  // HUD
-  const s = STAGES[stageIdx];
-  ctx.fillStyle = '#fff';
-  ctx.font = '600 ' + fs(22) + 'px Fredoka, Arial, sans-serif';
-  ctx.fillText(s.name, 20, 35);
-  ctx.font = '500 ' + fs(19) + 'px Fredoka, Arial, sans-serif';
-  ctx.fillText('Time: ' + Math.ceil(timeLeft), 20, 65);
-  ctx.fillText('Target Score: ' + s.target, 20, 90);
-  ctx.fillText('Score: ' + score, 20, 115);
-  ctx.fillText('Rings left: ' + ringsLeft, 20, 140);
-
-  if (state === 'playing' && rings.length === 0) {
-    ctx.font = '500 ' + fs(17) + 'px Fredoka, Arial, sans-serif';
-    ctx.fillText('Tap where the ring should land', 20, 172);
-    ctx.fillText('Tilt or move your phone to steer', 20, 194);
-  }
-
-  if (state === 'stageClear') {
-    drawOverlay([['Stage Clear!', 44], ['Tap to continue', 22]]);
-  } else if (state === 'timeUp') {
-    drawOverlay([['Time Up!', 44], ['Score ' + score + ' of ' + s.target, 22], ['Tap to restart from Stage 1', 22]]);
-  } else if (state === 'outOfRings') {
-    drawOverlay([['Out of rings!', 44], ['Score ' + score + ' of ' + s.target, 22], ['Tap to restart from Stage 1', 22]]);
-  } else if (state === 'win') {
-    drawOverlay([['You beat all stages!', 40], ['Tap to play again', 22]]);
-  }
 }
 
 // The instructions text. Stage numbers are read from STAGES, so they stay correct if you tune the game.
@@ -942,6 +995,72 @@ function drawInstructions() {
   });
 
   drawButton(back);
+}
+
+function drawGame() {
+  const S = hazardScale();
+  const floorY = H - FLOOR_H;
+
+  // Hazards sit behind the posts and rings
+  hazards.corals.forEach(c => drawHazardCoral(c, S));
+  hazards.sharks.forEach(sh => drawShark(sh.fx * W, sh.fy * H, sh.dir, S));
+  hazards.dolphins.forEach(d => {
+    const pos = dolphinPos(d);
+    drawDolphin(pos.x, pos.y, S);
+  });
+
+  // Posts
+  posts.forEach(p => {
+    ctx.fillStyle = flash > 0 ? '#ffd166' : '#8b5a2b';
+    ctx.fillRect(p.x - 6, p.top, 12, floorY - p.top);
+    ctx.fillStyle = '#c98b4f';
+    ctx.beginPath();
+    ctx.arc(p.x, p.top, 8, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // Holder
+  ctx.fillStyle = '#8ecae6';
+  ctx.fillRect(HOLDER.x - 30, HOLDER.y + 10, 60, 12);
+
+  // Rings in the air
+  rings.forEach(r => drawRing(r.x, r.y, '#ff9f1c'));
+
+  // Rings left to throw, shown in the top-right corner
+  for (let i = 0; i < Math.min(ringsLeft, 10); i++) {
+    ctx.strokeStyle = '#ff9f1c';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(W - 26 - i * 24, 64, 9, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // HUD
+  const s = STAGES[stageIdx];
+  ctx.fillStyle = '#fff';
+  ctx.font = '600 ' + fs(22) + 'px Fredoka, Arial, sans-serif';
+  ctx.fillText(s.name, 20, 35);
+  ctx.font = '500 ' + fs(19) + 'px Fredoka, Arial, sans-serif';
+  ctx.fillText('Time: ' + Math.ceil(timeLeft), 20, 65);
+  ctx.fillText('Target Score: ' + s.target, 20, 90);
+  ctx.fillText('Score: ' + score, 20, 115);
+  ctx.fillText('Rings left: ' + ringsLeft, 20, 140);
+
+  if (state === 'playing' && rings.length === 0) {
+    ctx.font = '500 ' + fs(17) + 'px Fredoka, Arial, sans-serif';
+    ctx.fillText('Tap where the ring should land', 20, 172);
+    ctx.fillText('Tilt or move your phone to steer', 20, 194);
+  }
+
+  if (state === 'stageClear') {
+    drawOverlay([['Stage Clear!', 44], ['Tap to continue', 22]]);
+  } else if (state === 'timeUp') {
+    drawOverlay([['Time Up!', 44], ['Score ' + score + ' of ' + s.target, 22], ['Tap to restart from Stage 1', 22]]);
+  } else if (state === 'outOfRings') {
+    drawOverlay([['Out of rings!', 44], ['Score ' + score + ' of ' + s.target, 22], ['Tap to restart from Stage 1', 22]]);
+  } else if (state === 'win') {
+    drawOverlay([['You beat all stages!', 40], ['Tap to play again', 22]]);
+  }
 }
 
 function draw() {
