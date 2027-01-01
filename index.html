@@ -1504,13 +1504,15 @@ function drawWinScreen() {
 }
 
 function drawMenu() {
-  // Logo at the top. If it hasn't loaded yet, show the title as text instead.
-  const lw = Math.min(W * 0.86, 620);
-  let logoBottom;
+  // The logo fits a box at the top of the screen and keeps its proportions
+  let logoBottom = H * 0.04;
   if (logo.complete && logo.naturalWidth) {
-    const lh = lw * logo.naturalHeight / logo.naturalWidth;
-    ctx.drawImage(logo, W / 2 - lw / 2, H * 0.06, lw, lh);
-    logoBottom = H * 0.06 + lh;
+    const ratio = logo.naturalHeight / logo.naturalWidth;
+    const maxW = W * 0.9, maxH = H * 0.3;
+    let lw = maxW, lh = maxW * ratio;
+    if (lh > maxH) { lh = maxH; lw = maxH / ratio; }
+    ctx.drawImage(logo, W / 2 - lw / 2, H * 0.04, lw, lh);
+    logoBottom = H * 0.04 + lh;
   } else {
     ctx.textAlign = 'center';
     ctx.fillStyle = '#fff';
@@ -1522,7 +1524,7 @@ function drawMenu() {
   ctx.textAlign = 'center';
   ctx.fillStyle = '#ff9f1c';
   ctx.font = '600 ' + fs(18) + 'px Fredoka, Arial, sans-serif';
-  ctx.fillText('Beta Build', W / 2, logoBottom + fs(18) * 1.6);
+  ctx.fillText('Beta Build', W / 2, logoBottom + fs(18) * 1.4);
   ctx.textAlign = 'left';
   getMenuButtons().forEach(drawButton);
 }
