@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&display=swap" rel="stylesheet">
+  <title>Underwater Pressure (Beta)</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; height: 100%; overflow: hidden;
+      background: #061f2e; font-family: 'Fredoka', Arial, sans-serif;
+    }
+    body { display: flex; justify-content: center; align-items: center; }
+    canvas {
+      display: block; touch-action: none;
+      width: min(100vw, calc(100vh * 4 / 3)); height: auto;
+    }
+    .badge {
+      position: fixed; top: 10px; right: 10px;
+      background: #ff9f1c; color: #061f2e;
+      font-weight: bold; font-size: 12px;
+      padding: 4px 10px; border-radius: 12px;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+<canvas id="game" width="800" height="600"></canvas>
+<div class="badge">BETA</div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+
+// ---------- Tuning (change these numbers to adjust the game) ----------
+const HOLDER = { x: 400, y: 540 };
+const RING_R = 20;
+const GRAVITY = 0.25;
+const THROW_UP = -13;          // upward speed on every throw
+const POINTS_PER_TOSS = 10;
+const FLOOR_Y = H - 40;
+const POST_TOP = 250;
+
+// Three beta stages. push = how strongly the water moves the ring.
+// Posts with amp > 0 drift side to side.
+const STAGES = [
+  {
+    name: 'Stage 1: Underwater World', target: 50, time: 90, push: 0.04, wobble: 0.3,
+    posts: [
+      { baseX: 280, amp: 0,  speed: 0,    phase: 0 },
+      { baseX: 520, amp: 0,  speed: 0,    phase: 0 }
+    ]
+  },
+  {
+    name: 'Stage 2: Deep Current', target: 80, time: 80, push: 0.06, wobble: 0.5,
+    posts: [
+      { baseX: 250, amp: 40, speed: 0.02, phase: 0 },
+      { baseX: 550, amp: 40, speed: 0.02, phase: 2 }
+    ]
+  },
+  {
+    name: 'Stage 3: Pressure Zone', target: 120, time: 70, push: 0.08, wobble: 0.7,
+    posts: [
+      { baseX: 200, amp: 60, speed: 0.03, phase: 0 },
+      { baseX: 400, amp: 0,  speed: 0,    phase: 0 },
+      { baseX: 600, amp: 60, speed: 0.03, phase: 3 }
+    ]
+  }
+];
+
+// ---------- State ----------
+let state = 'title';           // title | playing | stageClear | timeUp | win
+let stateSince = 0;
+let stageIdx = 0, score = 0, timeLeft = 0;
+let ring, prevY = 0, flash = 0, t = 0;
+let posts = [];
+let lastFrame = performance.now();
+
+const bubbles = [];
+for (let i = 0; i < 30; i++) {
+  bubbles.push({ x: Math.random() * W, y: Math.random() * H,
+                 r: 2 + Math.random() * 4, s: 0.3 + Math.random() * 0.8 });
+}
+
+// Input from keyboard and tilt
+const keys = { left: false, right: false };
+let gyroOn = false, tilt = 0, gyroAsked = false;
+
+// ---------- Sound (generated in the browser, no files needed) ----------
+let audioCtx = null;
+function beep(freq, dur, type = 'sine') {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = type;
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(0.15, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+    o.connect(g);
+    g.connect(audioCtx.destination);
+    o.start();
+    o.stop(audioCtx.currentTime + dur);
+  } catch (e) { /* sound is optional */ }
+}
+
+// ---------- Setup helpers ----------
+function setState(s) { state = s; stateSince = performance.now(); }
+
+function resetRing() {
+  ring = { x: HOLDER.x, y: HOLDER.y, vx: 0, vy: 0, active: false };
+  prevY = HOLDER.y;
+}
+
+function buildPosts() {
+  posts = STAGES[stageIdx].posts.map(p => ({ ...p, x: p.baseX, top: POST_TOP }));
+}
+
+function startStage() {
+  score = 0;
+  timeLeft = STAGES[stageIdx].time;
+  buildPosts();
+  resetRing();
+  setState('playing');
+}
+
+function startGame() { stageIdx = 0; startStage(); }
+
+function nextStage() { stageIdx++; startStage(); }
+
+// ---------- Input ----------
+function getPos(e) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: (e.clientX - rect.left) * (W / rect.width),
+    y: (e.clientY - rect.top) * (H / rect.height)
+  };
+}
+
+function throwRing(tapX) {
+  if (state !== 'playing' || ring.active) return;
+  ring.active = true;
+  // The ring lands roughly where you tapped
+  ring.vx = (tapX - HOLDER.x) / 70;
+  ring.vy = THROW_UP;
+  prevY = ring.y;
+  beep(300, 0.08, 'triangle');
+}
+
+// Taps on overlay screens are ignored briefly so players don't skip past them
+function handleAction(tapX) {
+  if (state === 'title') { startGame(); return; }
+  if (state === 'stageClear' || state === 'timeUp' || state === 'win') {
+    if (performance.now() - stateSince < 800) return;
+    if (state === 'stageClear') nextStage();
+    else startGame();
+    return;
+  }
+  throwRing(tapX);
+}
+
+canvas.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  // iOS needs permission for tilt, requested from a user tap
+  if (!gyroAsked && typeof DeviceOrientationEvent !== 'undefined' &&
+      typeof DeviceOrientationEvent.requestPermission === 'function') {
+    gyroAsked = true;
+    DeviceOrientationEvent.requestPermission().catch(() => {});
+  }
+  handleAction(getPos(e).x);
+});
+
+window.addEventListener('keydown', e => {
+  if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = true;
+  if (e.key === 'ArrowRight' || e.key === 'd') keys.right = true;
+  if (e.key === ' ' || e.key === 'Enter') {
+    e.preventDefault();
+    handleAction(HOLDER.x);
+  }
+});
+window.addEventListener('keyup', e => {
+  if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = false;
+  if (e.key === 'ArrowRight' || e.key === 'd') keys.right = false;
+});
+
+window.addEventListener('deviceorientation', e => {
+  if (e.gamma !== null) {
+    gyroOn = true;
+    tilt = Math.max(-1, Math.min(1, e.gamma / 30));
+  }
+});
+
+// ---------- Update ----------
+function update(dt) {
+  t++;
+  if (flash > 0) flash--;
+
+  bubbles.forEach(b => {
+    b.y -= b.s;
+    if (b.y < -10) { b.y = H + 10; b.x = Math.random() * W; }
+  });
+
+  posts.forEach(p => { p.x = p.baseX + p.amp * Math.sin(t * p.speed + p.phase); });
+
+  if (state !== 'playing') return;
+
+  timeLeft -= dt;
+  if (timeLeft <= 0) {
+    timeLeft = 0;
+    setState('timeUp');
+    beep(200, 0.4, 'sawtooth');
+    return;
+  }
+  if (!ring.active) return;
+
+  const s = STAGES[stageIdx];
+
+  // Water pressure: tilt (or arrow keys) push the ring, plus a slow current
+  let side = 0;
+  if (gyroOn) side += tilt * s.push;
+  if (keys.left) side -= s.push * 1.5;
+  if (keys.right) side += s.push * 1.5;
+  side += Math.sin(t * 0.02) * s.wobble * 0.04;
+
+  ring.vx += side;
+  ring.vx *= 0.995;
+  ring.vy += GRAVITY;
+
+  prevY = ring.y;
+  ring.x += ring.vx;
+  ring.y += ring.vy;
+
+  // Score: ring drops over a post
+  for (const p of posts) {
+    if (prevY < p.top && ring.y >= p.top && ring.vy > 0 && Math.abs(ring.x - p.x) < 12) {
+      score += POINTS_PER_TOSS;
+      flash = 20;
+      beep(660, 0.15);
+      resetRing();
+      if (score >= s.target) {
+        if (stageIdx === STAGES.length - 1) { setState('win'); beep(880, 0.4); }
+        else { setState('stageClear'); beep(880, 0.4); }
+      }
+      return;
+    }
+  }
+
+  // Miss: ring left the screen
+  if (ring.y > H + 40 || ring.x < -40 || ring.x > W + 40) resetRing();
+}
+
+// ---------- Draw ----------
+function drawOverlay(lines) {
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#fff';
+  ctx.textAlign = 'center';
+  lines.forEach(([text, size], i) => {
+    ctx.font = '700 ' + size + 'px Fredoka, Arial, sans-serif';
+    ctx.fillText(text, W / 2, 230 + i * 55);
+  });
+  ctx.textAlign = 'left';
+}
+
+function draw() {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#0a4a6e');
+  g.addColorStop(1, '#03243a');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.25)';
+  bubbles.forEach(b => {
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  ctx.fillStyle = '#1b5e4a';
+  ctx.fillRect(0, FLOOR_Y, W, H - FLOOR_Y);
+
+  // Posts
+  posts.forEach(p => {
+    ctx.fillStyle = flash > 0 ? '#ffd166' : '#8b5a2b';
+    ctx.fillRect(p.x - 6, p.top, 12, FLOOR_Y - p.top);
+    ctx.fillStyle = '#c98b4f';
+    ctx.beginPath();
+    ctx.arc(p.x, p.top, 8, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // Holder
+  ctx.fillStyle = '#8ecae6';
+  ctx.fillRect(HOLDER.x - 30, HOLDER.y + 10, 60, 12);
+
+  // Ring
+  ctx.strokeStyle = '#ff9f1c';
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.arc(ring.x, ring.y, RING_R, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // HUD during play
+  if (state === 'playing' || state === 'stageClear' || state === 'timeUp' || state === 'win') {
+    const s = STAGES[stageIdx];
+    ctx.fillStyle = '#fff';
+    ctx.font = '600 22px Fredoka, Arial, sans-serif';
+    ctx.fillText(s.name, 20, 35);
+    ctx.font = '500 19px Fredoka, Arial, sans-serif';
+    ctx.fillText('Time: ' + Math.ceil(timeLeft), 20, 65);
+    ctx.fillText('Target Score: ' + s.target, 20, 90);
+    ctx.fillText('Score: ' + score, 20, 115);
+  }
+
+  if (state === 'playing' && !ring.active) {
+    ctx.fillStyle = '#fff';
+    ctx.font = '500 17px Fredoka, Arial, sans-serif';
+    ctx.fillText('Tap where the ring should land. Tilt your phone or use ← → to push it.', 20, H - 12);
+  }
+
+  if (state === 'title') {
+    drawOverlay([['Underwater Pressure', 44], ['Beta Build: 3 stages', 22], ['Tap to start', 22]]);
+  } else if (state === 'stageClear') {
+    drawOverlay([['Stage Clear!', 44], ['Tap to continue', 22]]);
+  } else if (state === 'timeUp') {
+    drawOverlay([['Time Up!', 44], ['Score ' + score + ' of ' + STAGES[stageIdx].target, 22], ['Tap to restart from Stage 1', 22]]);
+  } else if (state === 'win') {
+    drawOverlay([['You beat all stages!', 40], ['Tap to play again', 22]]);
+  }
+}
+
+// ---------- Main loop ----------
+function loop(now) {
+  const dt = Math.min((now - lastFrame) / 1000, 0.1);
+  lastFrame = now;
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+
+resetRing();
+buildPosts();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
