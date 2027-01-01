@@ -461,8 +461,10 @@ function setState(s) {
 }
 
 function computePosts() {
+  // On phones the poles are spread further apart
+  const spread = W < 420 ? 1.25 : 1;
   posts = cur().posts.map(p => ({
-    x: (p.x + p.amp * Math.sin(t * p.speed + p.phase)) * W,
+    x: (0.5 + (p.x - 0.5) * spread + p.amp * Math.sin(t * p.speed + p.phase)) * W,
     top: H * POST_TOP_FRAC
   }));
 }
@@ -475,7 +477,7 @@ function buildHazards() {
   // Pick a horizontal spot that isn't directly on a post
   const safeX = () => {
     for (let i = 0; i < 30; i++) {
-      const fx = 0.08 + Math.random() * 0.84;
+      const fx = 0.2 + Math.random() * 0.6;
       if (postFx.every(px => Math.abs(fx - px) > 0.1)) return fx;
     }
     return 0.5;
@@ -485,7 +487,7 @@ function buildHazards() {
   for (let i = 0; i < cfg.corals; i++) {
     hazards.corals.push({
       fx: safeX(),
-      fy: 0.32 + Math.random() * 0.3,
+      fy: 0.5 + Math.random() * 0.22,
       r: CORAL_R * (0.8 + Math.random() * 0.4)
     });
   }
@@ -1021,7 +1023,7 @@ function update(dt) {
     r.y += r.vy;
 
     // Score: ring drops over a post. A near miss shows "Close!".
-    const catchRange = 22;
+    const catchRange = W < 420 ? 30 : 22;
     let scored = false;
     let scoredPost = null;
     let scoredIdx = -1;
@@ -1117,7 +1119,18 @@ function update(dt) {
     }
 
     // Ring left the screen
-    if (r.y > H + 40 || r.y < -60 || r.x < -60 || r.x > W + 60) rings.splice(i, 1);
+    // Bounce off the left, right, top, and bottom edges of the screen
+    const R = RING_R;
+    if (r.x < R) { r.x = R; r.vx = Math.abs(r.vx) * 0.7; }
+    if (r.x > W - R) { r.x = W - R; r.vx = -Math.abs(r.vx) * 0.7; }
+    if (r.y < R) { r.y = R; r.vy = Math.abs(r.vy) * 0.7; }
+    if (r.y > H - R) {
+      r.y = H - R;
+      r.vy = -Math.abs(r.vy) * 0.5;
+      r.vx *= 0.8;
+      // Once the ring has bounced itself to a stop on the bottom, it's lost
+      if (Math.abs(r.vy) < 1.2) { rings.splice(i, 1); continue; }
+    }
   }
 
   // Out of rings with no rings in the air and the target not reached
@@ -1712,13 +1725,15 @@ function drawGame() {
   posts.forEach(p => {
     ctx.fillStyle = flash > 0 ? '#ffd166' : '#8b5a2b';
     if (poleImg.complete && poleImg.naturalWidth > 0) {
-      ctx.drawImage(poleImg, p.x - 9, p.top, 18, floorY - p.top);
+      const pw = W < 420 ? 26 : 18;
+      ctx.drawImage(poleImg, p.x - pw / 2, p.top, pw, floorY - p.top);
     } else {
-      ctx.fillRect(p.x - 6, p.top, 12, floorY - p.top);
+      const fw = W < 420 ? 20 : 12;
+      ctx.fillRect(p.x - fw / 2, p.top, fw, floorY - p.top);
     }
     ctx.fillStyle = '#c98b4f';
     ctx.beginPath();
-    ctx.arc(p.x, p.top, 8, 0, Math.PI * 2);
+    ctx.arc(p.x, p.top, W < 420 ? 11 : 8, 0, Math.PI * 2);
     ctx.fill();
   });
 
