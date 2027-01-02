@@ -647,6 +647,24 @@ function getPauseButton() {
   };
 }
 
+// Back to Menu button on the paused screen
+function getPauseMenuButton() {
+  const bw = Math.min(W * 0.7, 300);
+  return {
+    x: W / 2 - bw / 2, y: H * 0.5 + 132, w: bw, h: 54, label: 'Back to Menu',
+    action: () => { setState('menu'); bubble(520, 760, 0.08); }
+  };
+}
+
+// Restart button on the paused screen: restarts the current stage
+function getRestartButton() {
+  const bw = Math.min(W * 0.7, 300);
+  return {
+    x: W / 2 - bw / 2, y: H * 0.5 + 66, w: bw, h: 54, label: 'Restart',
+    action: () => { startStage(); bubble(520, 760, 0.08); }
+  };
+}
+
 // Resume button on the paused screen
 function getResumeButton() {
   const bw = Math.min(W * 0.7, 300);
@@ -777,11 +795,12 @@ function inSafeZone(r) {
 }
 
 // Small Menu button in the bottom-left corner during play
-function getGameMenuButton() {
+function getMusicButton() {
   return {
-    x: 12, y: H - 36, w: 110, h: 30, size: 14, label: 'Menu',
+    x: 12, y: H - 36, w: 110, h: 30, size: 14,
+    label: musicMuted ? 'Music: Off' : 'Music: On',
     fill: 'rgba(6,31,46,0.9)',
-    action: () => { bubble(520, 760, 0.08); setState('menu'); }
+    action: () => { musicMuted = !musicMuted; saveSettings(); bubble(520, 760, 0.08); }
   };
 }
 
@@ -807,11 +826,13 @@ function handlePointer(x, y) {
   if (state === 'paused' && inRect(getResumeButton(), x, y)) { getResumeButton().action(); return; }
   if (state === 'playing' && inRect(getPauseButton(), x, y)) { getPauseButton().action(); return; }
   // The menu buttons are checked first, so tapping them doesn't also throw a ring
-  if (state === 'playing' && inRect(getGameMenuButton(), x, y)) {
-    getGameMenuButton().action();
+  if (state === 'playing' && inRect(getMusicButton(), x, y)) {
+    getMusicButton().action();
     return;
   }
-  if (OVERLAY_STATES.includes(state) && inRect(getOverlayMenuButton(), x, y)) {
+  if (state === 'paused' && inRect(getRestartButton(), x, y)) { getRestartButton().action(); return; }
+  if (state === 'paused' && inRect(getPauseMenuButton(), x, y)) { getPauseMenuButton().action(); return; }
+  if (OVERLAY_STATES.includes(state) && state !== 'paused' && inRect(getOverlayMenuButton(), x, y)) {
     getOverlayMenuButton().action();
     return;
   }
@@ -967,7 +988,8 @@ function update(dt) {
   // Audio levels: music plays on menus and between stages and fades out during play.
   // The water hiss runs all the time.
   const level = VOLUME_LEVELS[volumeIdx];
-  const musicTarget = (state === 'playing' || state === 'paused' || musicMuted) ? 0 : MUSIC_BASE * level;
+  const inStage = state === 'playing' || state === 'paused';
+  const musicTarget = musicMuted || level === 0 ? 0 : MUSIC_BASE * level * (inStage ? 0.35 : 1);
   musicCur += (musicTarget - musicCur) * 0.05;
   music.volume = Math.max(0, Math.min(1, musicCur));
   if (ambGain) ambGain.gain.value = level * AMBIENCE_BASE * (state === 'playing' ? 1 : 0.6);
@@ -1804,7 +1826,7 @@ function drawGame() {
   }
 
   if (state === 'playing') {
-    drawButton(getGameMenuButton());
+    drawButton(getMusicButton());
     drawButton(getPauseButton());
     getPadButtons().forEach(drawArrowButton);
     drawThrowButton();
@@ -1829,8 +1851,13 @@ function drawGame() {
     drawOverlay([['Paused', 44]]);
   }
 
-  if (state === 'paused') drawButton(getResumeButton());
-  if (OVERLAY_STATES.includes(state)) drawButton(getOverlayMenuButton());
+  if (state === 'paused') {
+    drawButton(getResumeButton());
+    drawButton(getRestartButton());
+    drawButton(getPauseMenuButton());
+  } else if (OVERLAY_STATES.includes(state)) {
+    drawButton(getOverlayMenuButton());
+  }
 }
 
 function draw() {
